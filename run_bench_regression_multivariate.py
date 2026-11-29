@@ -48,8 +48,8 @@ def parse_args():
     )
     p.add_argument(
         "--source", default="scoringbench", choices=sorted(SOURCES),
-        help="Dataset source: 'scoringbench' (51 dependency-screened multi-target datasets), "
-             "'multitarget_openml' (the 14 KCI-screened multi-target OpenML regression datasets), "
+        help="Dataset source: 'scoringbench' (KCI-flagged real multi-target datasets from the "
+             "multitarget_datasets submodule: 51/35/20/9 at d=2/3/5/10), "
              "'promoted_scoringbench' (univariate ScoringBench datasets with promoted targets, "
              "scripts/promote_targets), or 'synthetic'. Default: scoringbench.",
     )

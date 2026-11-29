@@ -37,7 +37,7 @@ Typical directory structure:
 
 ## Workflow
 
-1. `git clone --recurse-submodules https://github.com/jonaslandsgesell/ScoringBench.git`
+1. `git clone --recurse-submodules https://github.com/jonaslandsgesell/ScoringBench.git` (needs `git lfs install`; the multivariate datasets are the submodule `scoringbench/multivariate/multitarget_datasets`)
 2. Add your custom wrapper with a unique name (see `scoringbench/univariate/wrappers/` and inherit `ProbabilisticWrapper`).
 3. Run (optionally only) your model, writing into the ledger folder of the output repository (other models' results there) are left untouched:
    `python run_bench_regression.py [--models <model_name>] --output_dir output/output_univariate_scoringbench_d1_n3000`
