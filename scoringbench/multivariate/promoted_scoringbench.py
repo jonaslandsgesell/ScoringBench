@@ -3,8 +3,8 @@
 The univariate ScoringBench suite turned multivariate by the feature-promotion
 protocol in ``scripts/promote_targets``: for each univariate ``(X, y)`` the most
 conditionally-dependent features are promoted into the target block, leaving the
-rest as inputs. Unlike ``scoringbench`` / ``multitarget_openml`` (OpenML tables
-with *natively* multi-target labels), this source reuses the **univariate loader**
+rest as inputs. Unlike ``scoringbench`` (the multitarget_datasets submodule:
+tables with *natively* multi-target labels), this source reuses the **univariate loader**
 (openml / pmlb / keel) and builds ``Y`` from ``y`` plus the promoted feature
 columns -- so it needs no new download path.
 

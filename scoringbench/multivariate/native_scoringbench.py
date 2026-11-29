@@ -1,5 +1,4 @@
-"""Curated **real** multi-target regression datasets (source
-``scoringbench``).
+"""Curated **real** multi-target regression datasets (source ``scoringbench``).
 
 Sources 1 and 2 of the multivariate benchmark are both *constructions*: source 1
 promotes features of a 1-D dataset into targets, source 2 draws copula-coupled
@@ -7,20 +6,20 @@ residuals so independence fails by design. Neither answers the question a
 practitioner actually has -- *on real data that was collected as multi-target,
 does modelling the joint distribution beat a product of marginals?* This source
 supplies that: datasets whose targets were measured jointly in the world, with
-the target block declared by whoever uploaded the data.
+the target block declared by the data creators.
 
-The dataset list is shipped in :data:`MANIFEST_PATH` (``multivariate_datasets.json``
-next to this module). Each entry was curated to have a numeric multi-target block with a
-measured joint-vs-independent gap (a chained model beats a product-of-marginals
-model), but the benchmark does not re-read that provenance: only the fields it
-actually uses are kept in the manifest (``openml_id``, ``name``, ``target_cols``,
-``feature_cols``, ``drop_cols``, ``n_rows``). 
+The datasets come from the ``multitarget_datasets`` repository, included as a git
+submodule next to this module (:data:`DATASETS_DIR`)::
 
-Target ordering
----------------
-``target_cols`` is ordered so that truncating to the first ``target_dim`` entries
-keeps the most strongly conditionally-dependent block. That makes the default
-``target_dim = 2`` run a meaningful 2-D problem rather than an arbitrary slice.
+    git submodule update --init scoringbench/multivariate/multitarget_datasets
+
+A dataset enters the suite when its ``description.json`` carries
+``has_conditional_multitarget_dependence: true``. The dataset repository sets that
+flag from its model-free KCI screen (``mtd-kci-screen``, d = 2: the targets stay
+dependent given X), so no screening code lives in ScoringBench. Datasets whose
+creators prescribe a fixed split (``split`` in ``description.json``) are left out
+for now; datasets with group labels (``groups``) are cross-validated group-wise
+(the loader returns the group labels, see :func:`load_native_scoringbench`).
 """
 
 from __future__ import annotations
@@ -29,156 +28,135 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
-
-from . import config as cfg
 
 SOURCE_NAME = "scoringbench"
 
-#: Curated manifest: 51 dependency-screened multi-target datasets.
-MANIFEST_PATH = Path(__file__).with_name("multivariate_datasets.json")
+#: The ``multitarget_datasets`` git submodule.
+DATASETS_DIR = Path(__file__).with_name("multitarget_datasets")
 
-#: Rows with a missing value in any *used* target are dropped (rf1/rf2/osales
-#: carry target NaNs); remaining feature NaNs are median-imputed, matching the
-#: harvest pipeline so the benchmark measures what the screen measured.
+#: ``description.json`` flag set by the dataset repository's KCI screen.
+DEPENDENCE_FLAG = "has_conditional_multitarget_dependence"
+
+#: Remaining feature NaNs are median-imputed (then this value for all-NaN
+#: medians), as before; the CV loop imputes again on each training fold.
 _FEATURE_NAN_FILL = 0.0
 
 
-def load_manifest(path: str | Path | None = None) -> list[dict[str, Any]]:
-    """Read the curated manifest, or return ``[]`` if it has not been built yet.
+def _data_dir(datasets_dir: str | Path | None = None) -> Path:
+    data = Path(datasets_dir or DATASETS_DIR) / "data"
+    if not data.is_dir():
+        raise FileNotFoundError(
+            f"multitarget_datasets not found at {data.parent}. Initialise the submodule with "
+            "`git submodule update --init scoringbench/multivariate/multitarget_datasets` "
+            "(needs git-lfs for the parquet files).")
+    return data
 
-    An absent manifest is not an error: it means the curation pipeline has not
-    run in this checkout. The source then enumerates nothing and the runner
-    simply has no ``scoringbench`` datasets to score, rather than
-    failing.
-    """
-    p = Path(path) if path is not None else MANIFEST_PATH
-    if not p.exists():
-        return []
-    payload = json.loads(p.read_text())
-    entries = payload["datasets"] if isinstance(payload, dict) else payload
-    return list(entries)
+
+def list_descriptions(datasets_dir: str | Path | None = None) -> list[tuple[str, Path, dict]]:
+    """``(slug, folder, description)`` of every dataset in the submodule, sorted by slug."""
+    out = []
+    for f in sorted(_data_dir(datasets_dir).glob("*/dataset_*/description.json")):
+        out.append((f.parent.name[len("dataset_"):], f.parent,
+                    json.loads(f.read_text(encoding="utf-8"))))
+    return sorted(out, key=lambda t: t[0])
 
 
 def enumerate_native_scoringbench(target_dim: int, sample_size: int,
-                                  manifest_path: str | Path | None = None,
-                                  source_name: str = SOURCE_NAME) -> list[dict[str, Any]]:
-    """Stable-ordered configs for every manifest entry with enough targets.
+                                  datasets_dir: str | Path | None = None) -> list[dict[str, Any]]:
+    """Stable-ordered configs for every flagged dataset with at least ``target_dim`` targets.
 
-    ``target_dim`` selects the leading ``target_dim`` columns of each entry's
-    ``target_cols`` (ordered most-dependent-first). Entries with fewer admissible
-    targets than ``target_dim`` are skipped rather than padded, so a run at a
-    given ``target_dim`` only contains datasets that genuinely have that many
-    jointly-measured continuous targets.
+    ``target_dim`` selects the leading ``target_dim`` targets (``target_0..``, the
+    column order of ``Y.parquet``; the KCI flag is computed on the first two).
+    Datasets with fewer targets are skipped rather than padded, and datasets with
+    a creator-prescribed split are skipped (not supported yet).
 
-    ``manifest_path`` selects which manifest to read (defaults to the curated
-    :data:`MANIFEST_PATH`).
-
-    Ordering is by OpenML id so ``--dataset_index`` (SLURM arrays) maps
-    deterministically regardless of manifest write order.
+    Ordering is by dataset slug so ``--dataset_index`` (SLURM arrays) maps
+    deterministically.
     """
     d = int(target_dim)
     n = int(sample_size)
     configs: list[dict[str, Any]] = []
-    for entry in sorted(load_manifest(manifest_path), key=lambda e: int(e["openml_id"])):
-        targets = list(entry.get("target_cols") or [])
+    for slug, folder, desc in list_descriptions(datasets_dir):
+        if not desc.get(DEPENDENCE_FLAG) or desc.get("split"):
+            continue
+        targets = list(desc.get("target_cols") or [])
         if len(targets) < d:
             continue
-        used = targets[:d]
-        ds_id = int(entry["openml_id"])
-        src = entry.get("source") or source_name
+        groups = desc.get("groups") or None
         configs.append({
-            "name": f"{entry['name']}_d{d}",
-            "id": ds_id,
-            "source": src,
-            "openml_id": ds_id,
-            "openml_name": entry["name"],
-            "target_cols": used,
+            "name": f"{slug}_d{d}",
+            "id": slug,
+            "source": SOURCE_NAME,
+            "dataset_slug": slug,
+            "folder": str(folder),
+            "target_cols": targets[:d],          # original names, for reference
             "all_target_cols": targets,
-            "feature_cols": list(entry["feature_cols"]) if entry.get("feature_cols") else None,
-            # Leakage columns the curation pipeline removed (an exact aggregate of
-            # the targets, or a row/time identifier). These must be dropped here
-            # too: with them present the joint-vs-independent gap does not
-            # reproduce, because the aggregate hands the chained arm a target it
-            # has not sampled yet.
-            "drop_cols": list(entry.get("drop_cols") or []),
+            "groups": ({"file": groups.get("file", "groups.parquet"), "column": groups["column"]}
+                       if groups else None),
             "target_dim": d,
             "n_samples": n,
         })
     return configs
 
 
-def _fetch(openml_id: int) -> pd.DataFrame:
-    """Download (or read from the OpenML cache) one dataset as a DataFrame."""
-    import openml
+def _numeric_features(X: pd.DataFrame) -> pd.DataFrame:
+    """Numeric copy of X (same coercion as the dataset repository's KCI screen)."""
+    cols = {}
+    for c in X.columns:
+        s = X[c]
+        if not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
+            try:
+                s = pd.to_numeric(s, errors="coerce")
+            except (TypeError, ValueError):
+                continue
+        cols[str(c)] = s.astype(float)
+    X = pd.DataFrame(cols, index=X.index)
+    return X.loc[:, X.notna().any()]                   # drop all-NaN (non-coercible) columns
 
-    ds = openml.datasets.get_dataset(int(openml_id), download_data=True,
-                                     download_qualities=False)
-    df, _, _, _ = ds.get_data(dataset_format="dataframe")
-    return df
 
+def load_native_scoringbench(ds_config: dict[str, Any], target_dim: int | None = None):
+    """Load one dataset as ``(X, Y)``, or ``(X, Y, groups)`` when it has group labels.
 
-def load_native_scoringbench(ds_config: dict[str, Any], target_dim: int | None = None
-                             ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Load one curated dataset as ``(X, Y)``.
-
-    ``Y``'s columns are renamed ``target_0 .. target_{d-1}`` in manifest order,
-    matching the source-1 contract that ``target_0`` is the primary target.
-    Features are every non-target column (or the manifest's ``feature_cols``
-    when the curation pipeline pinned a subset), coerced to numeric; columns that
-    coerce entirely to NaN are dropped, since a wrapper cannot use them.
+    ``Y`` holds the first ``d`` targets, named ``target_0 .. target_{d-1}``; rows
+    with a missing value in any used target are dropped. ``X`` is ``X.parquet``
+    (which never contains a target) coerced to numeric; columns that coerce
+    entirely to NaN are dropped and remaining NaNs are median-imputed. ``groups``
+    is a row-aligned array of group ids: rows of one group must not be split
+    between training and test.
 
     Raises ``ValueError`` -- which the runner treats as "skip this dataset" --
-    when the file no longer contains the manifest's target columns or too few
-    rows survive target-NaN removal.
+    when the data are missing or too few rows / no features remain.
     """
     d = int(target_dim) if target_dim is not None else int(ds_config["target_dim"])
-    targets = list(ds_config["all_target_cols"])[:d]
-    df = _fetch(ds_config["openml_id"])
+    folder = Path(ds_config["folder"])
+    if not (folder / "X.parquet").exists():
+        raise ValueError(f"{ds_config['dataset_slug']}: no X.parquet in {folder} "
+                         "(git-lfs files not pulled, or a recipe-only dataset)")
+    X = pd.read_parquet(folder / "X.parquet")
+    Y = pd.read_parquet(folder / "Y.parquet")
+    if Y.shape[1] < d:
+        raise ValueError(f"{ds_config['dataset_slug']}: only {Y.shape[1]} targets, d={d} requested")
 
-    missing = [c for c in targets if c not in df.columns]
-    if missing:
-        raise ValueError(
-            f"OpenML {ds_config['openml_id']} ({ds_config['openml_name']}) no longer "
-            f"contains manifest target column(s) {missing}; the dataset version on "
-            "OpenML has changed and the manifest needs regenerating")
+    Y = Y.iloc[:, :d].apply(pd.to_numeric, errors="coerce").astype(float)
+    keep = Y.notna().all(axis=1).to_numpy()
+    if int(keep.sum()) < 10:
+        raise ValueError(f"{ds_config['dataset_slug']}: only {int(keep.sum())} rows have all "
+                         f"{d} targets")
 
-    Y = df[targets].apply(pd.to_numeric, errors="coerce").astype(float)
-    Y.attrs["raw_target_dtypes"] = {column: str(df[column].dtype) for column in targets}
-    Y.attrs["categorical_targets"] = [column for column in targets
-        if not pd.api.types.is_numeric_dtype(df[column].dtype)
-        or pd.api.types.is_bool_dtype(df[column].dtype)]
-    keep = Y.notna().all(axis=1)
-    if int(keep.sum()) < 2 * cfg.N_FOLDS:
-        raise ValueError(
-            f"OpenML {ds_config['openml_id']} ({ds_config['openml_name']}): only "
-            f"{int(keep.sum())} rows have all {d} targets present; need at least "
-            f"{2 * cfg.N_FOLDS} for {cfg.N_FOLDS}-fold CV")
-
-    drop_cols = set(ds_config.get("drop_cols") or [])
-    feat_cols = ds_config.get("feature_cols")
-    if feat_cols:
-        # Never let a declared target leak in as a feature, even if the manifest
-        # pinned one: the leading `d` targets are the label block for this run.
-        cols = [c for c in feat_cols
-            if c in df.columns and c not in ds_config["all_target_cols"] and c not in drop_cols]
-    else:
-        # Drop the *whole* declared target block, not just the `d` in use, so a
-        # target_dim=2 run cannot see target_3 as a feature (that would make the
-        # joint problem trivially separable and destroy the comparison).
-        dropped = set(ds_config["all_target_cols"]) | drop_cols
-        cols = [c for c in df.columns if c not in dropped]
-
-    X = df.loc[:, cols].apply(
-        lambda c: c if pd.api.types.is_numeric_dtype(c) else pd.to_numeric(c, errors="coerce"))
-    X = X.loc[:, X.notna().any()]                      # drop all-NaN (non-coercible) columns
-    X, Y = X.loc[keep], Y.loc[keep]
-    if not ds_config.get("screen_protocol"):
-        X = X.fillna(X.median(numeric_only=True)).fillna(_FEATURE_NAN_FILL)
+    X = _numeric_features(X)
     if X.shape[1] == 0:
-        raise ValueError(
-            f"OpenML {ds_config['openml_id']} ({ds_config['openml_name']}): no usable "
-            "numeric feature columns remain after removing the target block")
+        raise ValueError(f"{ds_config['dataset_slug']}: no usable numeric feature columns")
+    X, Y = X.loc[keep], Y.loc[keep]
+    X = X.fillna(X.median(numeric_only=True)).fillna(_FEATURE_NAN_FILL)
+    Y.columns = [f"target_{i}" for i in range(d)]
+    X, Y = X.reset_index(drop=True), Y.reset_index(drop=True)
 
-    Y.columns = [f"target_{i}" for i in range(Y.shape[1])]
-    return X.reset_index(drop=True), Y.reset_index(drop=True)
+    spec = ds_config.get("groups")
+    if not spec:
+        return X, Y
+    groups = pd.read_parquet(folder / spec["file"])[spec["column"]].to_numpy()
+    if len(groups) != len(keep):
+        raise ValueError(f"{ds_config['dataset_slug']}: {spec['file']} is not row-aligned with X/Y")
+    return X, Y, np.asarray(groups)[keep]

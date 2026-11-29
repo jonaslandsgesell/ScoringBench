@@ -1,11 +1,15 @@
 """Dataset-source registry for the multivariate ScoringBench.
 
-Two sources are provided:
+Sources provided:
 
-* ``"scoringbench"`` (default) — curated multi-target datasets from OpenML passing
-  model-free KCI and residual distance correlation screening. Defined in ``multivariate_datasets.json``.
+* ``"scoringbench"`` (default) — real multi-target datasets from the
+  ``multitarget_datasets`` git submodule whose ``description.json`` flags
+  ``has_conditional_multitarget_dependence`` (model-free KCI screen, run in the
+  dataset repository). See :mod:`scoringbench.multivariate.native_scoringbench`.
 * ``"synthetic"`` — nonlinear conditional means plus feature-independent,
   jointly sampled R-vine residuals (see :mod:`scoringbench.multivariate.synthetic_targets`).
+* ``"promoted_scoringbench"`` — univariate ScoringBench datasets with features
+  promoted to targets (see :mod:`scoringbench.multivariate.promoted_scoringbench`).
 
 Design (open-closed)
 --------------------
@@ -35,9 +39,11 @@ class Source:
         of dataset-config dicts for this source. Order is stable so
         ``--dataset_index`` (SLURM arrays) maps deterministically.
     load:
-        ``(ds_config, target_dim=...) -> (X, Y)``. May raise ``ValueError`` to
-        signal that the runner should skip the dataset. ``Y``'s first column is
-        the primary target (``target_0``), matching the Source-1 contract.
+        ``(ds_config, target_dim=...) -> (X, Y)`` or ``(X, Y, groups)``. May
+        raise ``ValueError`` to signal that the runner should skip the dataset.
+        ``Y``'s first column is the primary target (``target_0``), matching the
+        Source-1 contract. ``groups`` (row-aligned group ids) makes the runner
+        split group-wise, so no group is in both training and test.
     """
 
     name: str
@@ -58,27 +64,15 @@ def _build_sources() -> dict[str, Source]:
         load=_syn.load_synthetic,
     )
 
-    # Imported here (not at module scope) so importing this registry never
-    # hard-requires the ``openml`` client; only enumerating/loading this source
-    # touches the network, and an absent manifest simply enumerates nothing.
+    # Real multi-target datasets from the multitarget_datasets submodule (only the
+    # KCI-flagged ones). Enumerating needs the initialised submodule; importing
+    # the registry does not.
     from . import native_scoringbench as _nsb
 
     sources[_nsb.SOURCE_NAME] = Source(
         name=_nsb.SOURCE_NAME,
         enumerate_datasets=_nsb.enumerate_native_scoringbench,
         load=_nsb.load_native_scoringbench,
-    )
-
-    # Multi-target OpenML regression datasets passing the KCI dependence screen
-    # (scripts/multivariate_screening). Same OpenML loader as ``scoringbench``,
-    # but pinned to the frozen screened manifest. Imported lazily for the same
-    # reason as above (no hard ``openml`` requirement at registry import).
-    from . import multitarget_openml as _mto
-
-    sources[_mto.SOURCE_NAME] = Source(
-        name=_mto.SOURCE_NAME,
-        enumerate_datasets=_mto.enumerate_multitarget_openml,
-        load=_mto.load_multitarget_openml,
     )
 
     # Univariate ScoringBench datasets promoted to multivariate by promoting the

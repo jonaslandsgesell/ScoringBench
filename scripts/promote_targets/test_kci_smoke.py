@@ -3,12 +3,12 @@
 import numpy as np
 import pytest
 
-from multivariate_screening.ci_screen import (
+from promote_targets.ci_screen import (
     kci_pvalue,
     residual_distance_correlation,
     screen_kci,
 )
-from multivariate_screening import ci_screen
+from promote_targets import ci_screen
 
 pytest.importorskip("causallearn")
 

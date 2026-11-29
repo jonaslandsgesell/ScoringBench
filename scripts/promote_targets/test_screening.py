@@ -1,15 +1,11 @@
-"""Integration tests for screened pools and disjoint curation/evaluation."""
-
-import json
-from types import SimpleNamespace
+"""Tests for the screen's quality gates and the disjoint curation/benchmark split."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from multivariate_screening import screening, decisions as pools
-from multivariate_screening.ci_screen import curation_split
-from scoringbench.multivariate.sources import get_source
+from promote_targets import screening
+from promote_targets.ci_screen import curation_split
 
 
 def test_screening_only_sees_curation_and_its_imputation(monkeypatch):
@@ -31,36 +27,6 @@ def test_screening_only_sees_curation_and_its_imputation(monkeypatch):
     changed[benchmark] = 1e12
     screening.screen_dataset(changed, targets)
     np.testing.assert_array_equal(seen[0][0], seen[1][0])
-
-
-@pytest.mark.parametrize("dim,count", [(2, 51), (3, 44), (5, 28), (10, 7)])
-def test_native_enumeration(dim, count):
-    datasets = get_source("scoringbench").enumerate_datasets(dim, 3000)
-    assert len(datasets) == count
-
-
-def test_screen_candidate_records_and_persists_decision(monkeypatch, tmp_path):
-    features = pd.DataFrame(np.arange(200).reshape(100, 2))
-    targets = features.copy()
-    decision = dict(selected=False, scale_ablation=True, reason="scale_ratio", scale_ratio=501.0)
-    seen = {}
-
-    def load(config, **kw):
-        seen.update(config)
-        return features, targets
-
-    # screen_candidate resolves the loader through the source registry
-    # (get_source(...).load), so patch the registry lookup in decisions' namespace.
-    monkeypatch.setattr(pools, "get_source", lambda name: SimpleNamespace(load=load))
-    monkeypatch.setattr(pools, "screen_dataset", lambda *args, **kwargs: (decision.copy(), np.arange(20, 100)))
-    entry = get_source("scoringbench").enumerate_datasets(2, 3000)[0]
-    result = pools.screen_candidate(entry, target_dim=2)
-    assert seen["screen_protocol"] == pools.PROTOCOL  # loader skips feature imputation
-    assert entry["screen"] is result and result["reason"] == "scale_ratio"
-    assert result["protocol"] == pools.PROTOCOL
-    pools.save_screen(entry, tmp_path)
-    saved = json.loads(next((tmp_path / "screening").glob("*.json")).read_text())
-    assert saved["screen"]["selected"] is False
 
 
 def test_missing_promoted_targets_do_not_move_the_split(monkeypatch):
@@ -142,22 +108,6 @@ def test_duplicate_targets_are_rejected(monkeypatch):
     monkeypatch.setattr(screening, "screen_kci", lambda *args, **kwargs: pytest.fail("KCI called"))
     result, _ = screening.screen_dataset(rng.normal(size=(300, 3)), np.c_[target, target])
     assert result["reason"] == "redundant_targets"
-
-
-def test_holm_corrects_across_tasks_and_dimensions():
-    assert pools.holm_pvalues([0.01, 0.04, 0.03, 1.0]) == pytest.approx([0.04, 0.09, 0.09, 1.0])
-
-
-def test_freezing_excludes_duplicates_and_sets_selected():
-    entries = [dict(name=f"toy_{index}", target_dim=2, screen=dict(
-        kci_p=0.001, selected=True, scale_ablation=False, fingerprint=f"data_{index}",
-        reason="selected")) for index in range(2)]
-    entries.append(dict(name="toy_dup", target_dim=2, screen=dict(
-        kci_p=0.001, selected=True, scale_ablation=False, fingerprint="data_0",
-        reason="selected")))
-    payload = pools.finalize_suite(entries)
-    assert [record["screen"]["reason"] for record in payload["datasets"]] == [
-        "selected", "selected", "duplicate_dataset"]
 
 
 def test_categorical_target_metadata_survives_float_coercion(monkeypatch):

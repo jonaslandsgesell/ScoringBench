@@ -33,6 +33,8 @@ version = { attr = "scoringbench.version.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["scoringbench*"]
+# git submodule with the multivariate datasets (data + its own package), read from the checkout
+exclude = ["scoringbench.multivariate.multitarget_datasets*"]
 
 [tool.setuptools.package-data]
 "scoringbench.multivariate" = ["*.json"]

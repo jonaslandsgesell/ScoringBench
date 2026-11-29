@@ -5,11 +5,11 @@ suite (`datasets.json`, 100 single-target regression datasets) into a
 *multivariate* one by turning the most **conditionally dependent** features into
 additional targets. The goal is a suite whose joint targets are at least as
 strongly conditionally dependent — `residual_dcor ≥ EFFECT_MIN` under the same
-KCI screen — as the native `multitarget_openml` suite, so a joint model can beat
+KCI screen — as the native `scoringbench` suite (KCI-flagged multitarget_datasets), so a joint model can beat
 a product of marginals.
 
 No benchmark-model scores enter selection; it is metadata + a model-free screen,
-reusing `scripts/multivariate_screening` (`ci_screen`, `screening.screen_dataset`).
+using the screen modules in this folder (`ci_screen.py`, `screening.py`; the same protocol as `mtd-kci-screen` in the multitarget_datasets repository, plus a configurable effect-size gate).
 
 ## Why conditional (not marginal) dependence
 
@@ -59,7 +59,7 @@ python scripts/promote_targets/promote.py --max_datasets 15   # quick yield esti
 # cluster (from the repo root): sbatch --array=0-99 scripts/promote_targets/run_promote_targets.sbatch,
 #   then promote.py --merge
 # -> scripts/promote_targets/results/promoted_scoringbench_datasets.json   (the suite)
-#    scripts/promote_targets/results/report.md                (decisions + effect-size vs multitarget_openml)
+#    scripts/promote_targets/results/report.md                (decisions + effect-size vs native scoringbench)
 ```
 
 ## Adopt as a benchmark source

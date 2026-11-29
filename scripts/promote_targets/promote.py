@@ -5,7 +5,7 @@ protocol turns it into a multi-target problem by **promoting features into
 targets**: the features most *conditionally dependent* with the anchor target,
 given the remaining features, move into the target block and the rest stay as
 inputs. The aim is a suite whose targets are at least as strongly conditionally
-dependent as the KCI-screened ``multitarget_openml`` suite, i.e. datasets where
+dependent as the KCI-flagged native ``scoringbench`` suite, i.e. datasets where
 a joint model can beat a product of marginals.
 
 Why conditional (not marginal) dependence
@@ -32,7 +32,7 @@ Protocol (per dataset)
    conditioning set the screen will actually use -- all numeric features minus the
    current promoted block -- and stop early when the block no longer changes.
 5. Screen the block at ``d = 2, 3, 5, 10`` with the multivariate screen
-   (``multivariate_screening.screening.screen_dataset``: quality gates + KCI +
+   (``promote_targets.screening.screen_dataset``: quality gates + KCI +
    residual distance-correlation effect size, ``PROMOTE_EFFECT_MIN = 0.15``). The
    whole promoted block is removed from the inputs at every ``d``, the same
    contract as ``native_scoringbench``, so a ``d=2`` run never sees a ``d=3``
@@ -63,8 +63,8 @@ import pandas as pd
 _HERE = Path(__file__).resolve()
 sys.path[:0] = [str(_HERE.parents[2]), str(_HERE.parents[1])]  # repo root, scripts/
 
-from multivariate_screening.ci_screen import ALPHA, curation_split, distance_correlation  # noqa: E402
-from multivariate_screening.screening import screen_dataset  # noqa: E402
+from promote_targets.ci_screen import ALPHA, curation_split, distance_correlation  # noqa: E402
+from promote_targets.screening import screen_dataset  # noqa: E402
 from scoringbench.univariate.datasets import load_dataset  # noqa: E402
 from scoringbench.univariate.discreteness import target_discreteness  # noqa: E402
 
@@ -234,17 +234,15 @@ def promote_dataset(cfg: dict, seed: int, refine: int = REFINE) -> dict:
 
 
 def _reference_effect_sizes() -> list[float]:
-    """residual_dcor of the KCI-selected multitarget_openml suite at d=2, if available."""
-    draft = (_HERE.parents[1] / "multivariate_screening" / "results"
-             / "kci_continuous_audited_v3" / "pool" / "suite_draft.json")
-    if not draft.exists():
+    """residual_dcor at d=2 of the native ``scoringbench`` suite (KCI-flagged datasets of
+    the multitarget_datasets submodule), if the submodule is initialised."""
+    try:
+        from scoringbench.multivariate.native_scoringbench import DEPENDENCE_FLAG, list_descriptions
+        descriptions = list_descriptions()
+    except FileNotFoundError:
         return []
-    out = []
-    for rec in json.loads(draft.read_text()).get("datasets", []):
-        s = rec.get("screen", {})
-        if s.get("selected") and s.get("residual_dcor") is not None:
-            out.append(float(s["residual_dcor"]))
-    return out
+    return [float(desc["kci_screen"]["residual_dcor"]) for _, _, desc in descriptions
+            if desc.get(DEPENDENCE_FLAG) and (desc.get("kci_screen") or {}).get("residual_dcor") is not None]
 
 
 def _write_outputs(records: list[dict], output_dir: Path, refine: int) -> int:
@@ -273,7 +271,7 @@ def _write_outputs(records: list[dict], output_dir: Path, refine: int) -> int:
         lines.append(f"Promoted residual_dcor @d2: median={np.median(eff):.3f} "
                      f"mean={np.mean(eff):.3f} min={min(eff):.3f}")
     if ref:
-        lines.append(f"multitarget_openml residual_dcor @d2: median={np.median(ref):.3f} "
+        lines.append(f"native scoringbench residual_dcor @d2: median={np.median(ref):.3f} "
                      f"mean={np.mean(ref):.3f} (n={len(ref)})")
     lines += ["", "| dataset | promoted | selected d | kci_p@d2 | residual_dcor@d2 |",
               "| --- | --- | --- | --- | --- |"]

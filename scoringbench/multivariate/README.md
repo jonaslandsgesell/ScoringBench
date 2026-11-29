@@ -62,11 +62,13 @@ with `--source`. They return the same `(X, Y)` contract (`Y` has columns
 
 | `--source` | How the `d` targets are built |
 | --- | --- |
-| `scoringbench` | **Default:** 51 curated multi-target datasets from OpenML passing model-free KCI and residual distance correlation screening. |
+| `scoringbench` | **Default:** real multi-target datasets from the [`multitarget_datasets`](https://github.com/jonaslandsgesell/multitarget_datasets) git submodule (`scoringbench/multivariate/multitarget_datasets`) whose `description.json` has `has_conditional_multitarget_dependence: true` — the dataset repository's model-free KCI + residual distance-correlation screen at d=2. 51/35/20/9 datasets at d=2/3/5/10. Datasets with a creator-prescribed split are left out for now; datasets with group labels (`groups.parquet`) are cross-validated with a shuffled `GroupKFold`. |
+| `promoted_scoringbench` | Univariate ScoringBench datasets with the most conditionally dependent features promoted to targets (`scripts/promote_targets`). |
 | `synthetic` | Nonlinear conditional means plus feature-independent, jointly sampled R-vine residuals (see below). |
 
 ```bash
-# Core benchmark on the 51 dependency-screened datasets (default)
+# Core benchmark on the KCI-flagged multitarget_datasets (default; needs the submodule:
+#   git submodule update --init scoringbench/multivariate/multitarget_datasets   (git-lfs required))
 python run_bench_regression_multivariate.py --source scoringbench --target_dim 2 --sample_size 3000
 
 # Synthetic random-vine datasets

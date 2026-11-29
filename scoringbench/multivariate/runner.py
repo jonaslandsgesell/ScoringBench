@@ -17,7 +17,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 import torch
-from sklearn.model_selection import KFold
+from sklearn.model_selection import GroupKFold, KFold
 
 from . import config as cfg
 from .cv import run_fold
@@ -32,19 +32,33 @@ def _empty_cuda_cache() -> None:
         pass
 
 
-def cv_fold_indices(n_rows: int, *, n_folds: int, repeat_seed: int, sample_size: int
-                    ) -> list[tuple[np.ndarray, np.ndarray]]:
+def cv_fold_indices(n_rows: int, *, n_folds: int, repeat_seed: int, sample_size: int,
+                    groups: np.ndarray | None = None) -> list[tuple[np.ndarray, np.ndarray]]:
     """Train/test row indices for every fold of one CV repeat.
 
     Single source of truth for the benchmark's split protocol (shuffled KFold,
     then train/test subsampling to the ``sample_size`` budget), shared with the
     scale ablation so both see byte-identical folds.
+
+    With ``groups`` (row-aligned group ids) the folds come from a shuffled
+    ``GroupKFold``: every group lies wholly in one test fold, each row is tested
+    exactly once per repeat (as with KFold), and the group-to-fold assignment
+    changes with ``repeat_seed``. The subsampling below only drops rows, so
+    training and test stay group-disjoint.
     """
-    kf = KFold(n_splits=n_folds, shuffle=True, random_state=repeat_seed)
+    if groups is not None:
+        groups = np.asarray(groups)
+        if len(groups) != n_rows:
+            raise ValueError(f"groups has {len(groups)} entries for {n_rows} rows")
+        kf = GroupKFold(n_splits=n_folds, shuffle=True, random_state=repeat_seed)
+        fold_iter = kf.split(np.arange(n_rows), groups=groups)
+    else:
+        kf = KFold(n_splits=n_folds, shuffle=True, random_state=repeat_seed)
+        fold_iter = kf.split(np.arange(n_rows))
     train_cap = int(sample_size * (n_folds - 1) / n_folds) if sample_size else 0
     test_cap = (sample_size // n_folds) if sample_size else 0
     out = []
-    for fold_idx, (train_idx, test_idx) in enumerate(kf.split(np.arange(n_rows))):
+    for fold_idx, (train_idx, test_idx) in enumerate(fold_iter):
         if train_cap and len(train_idx) > train_cap:
             rng_fold = np.random.default_rng(repeat_seed * 10007 + fold_idx)
             train_idx = rng_fold.choice(train_idx, size=train_cap, replace=False)
@@ -99,12 +113,15 @@ def run_benchmark(
 
         try:
             try:
-                X, Y = load_fn(ds_config, target_dim=target_dim)
+                X, Y, *rest = load_fn(ds_config, target_dim=target_dim)
+                groups = rest[0] if rest else None
             except ValueError as e:
                 print(f"⊘ {name} SKIPPED (loader rejected d={target_dim}): {e}")
                 continue
             print(f"Loaded: {len(X)} rows × {X.shape[1]} features → "
-                  f"{Y.shape[1]}-dim target")
+                  f"{Y.shape[1]}-dim target"
+                  + (f" ({len(np.unique(groups))} groups, group-wise CV)"
+                     if groups is not None else ""))
 
             effective_sample_size = ds_config.get("sample_size", sample_size) or 0
 
@@ -116,7 +133,8 @@ def run_benchmark(
 
                 splits = cv_fold_indices(len(X), n_folds=n_folds,
                                          repeat_seed=repeat_seed,
-                                         sample_size=effective_sample_size)
+                                         sample_size=effective_sample_size,
+                                         groups=groups)
 
                 for fold_idx in range(n_folds):
                     global_fold = repeat * n_folds + fold_idx

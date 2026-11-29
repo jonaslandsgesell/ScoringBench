@@ -1,3 +1,6 @@
 [submodule "output"]
 	path = output
 	url = git@github.com:jonaslandsgesell/ScoringBenchOutput.git
+[submodule "scoringbench/multivariate/multitarget_datasets"]
+	path = scoringbench/multivariate/multitarget_datasets
+	url = https://github.com/jonaslandsgesell/multitarget_datasets
