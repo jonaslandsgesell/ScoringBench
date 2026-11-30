@@ -10,6 +10,7 @@ flat tails past the extreme levels).
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -27,14 +28,25 @@ if _local_tabicl.exists() and str(_local_tabicl) not in sys.path:
 class TabICLSampler(BaseSampler):
     """Conditional sampler over TabICL's predictive quantile function."""
 
-    def __init__(self, alphas=None, **kwargs):
+    DEFAULT_PREDICTION_BATCH_SIZE: int = 1_000
+
+    def __init__(self, alphas=None, prediction_batch_size: int | None = None, **kwargs):
+        batch_size = (
+            prediction_batch_size
+            if prediction_batch_size is not None
+            else int(os.environ.get("SB_TABICL_BATCH_SIZE", str(self.DEFAULT_PREDICTION_BATCH_SIZE)))
+        )
+        if batch_size <= 0:
+            raise ValueError(f"prediction_batch_size must be positive, got {batch_size}")
+        self._prediction_batch_size = int(batch_size)
+
         from tabicl import TabICLRegressor
 
         self._model = TabICLRegressor(**kwargs)
         self._alphas = (
             np.asarray(alphas, dtype=np.float64)
             if alphas is not None
-            else np.linspace(0.005, 0.995, 200)
+            else np.linspace(0.005, 0.995, int(os.environ.get("SB_N_ALPHAS", "200")))
         )
         # Single-entry cache for the (expensive) TabICL forward pass.  The
         # predictive quantiles depend only on X, but ``cdf`` / ``quantile`` /
@@ -61,19 +73,9 @@ class TabICLSampler(BaseSampler):
         h = hashlib.sha1(arr.view(np.uint8)).hexdigest()
         return (arr.shape, h)
 
-    def _predictive_quantiles(self, X) -> np.ndarray:
-        """Return sorted ``(n_test, n_alphas)`` predicted quantiles.
-
-        Memoised on a single-entry content-keyed cache so repeated calls on the
-        same feature matrix reuse the TabICL forward pass (the dominant cost).
-        """
-        X_arr = np.asarray(X.values if hasattr(X, "values") else X)
-        key = self._cache_key(X_arr)
-        if self._quant_cache is not None and self._quant_cache[0] == key:
-            return self._quant_cache[1]
-
+    def _predict_chunk(self, X_chunk: np.ndarray) -> np.ndarray:
         raw_q = self._model.predict(
-            X_arr, output_type="quantiles", alphas=self._alphas.tolist()
+            X_chunk, output_type="quantiles", alphas=self._alphas.tolist()
         )
         if isinstance(raw_q, dict):
             raw_q = list(raw_q.values())[0]
@@ -85,7 +87,29 @@ class TabICLSampler(BaseSampler):
             q = q[None, :]
         if q.shape[1] != self._alphas.size and q.shape[0] == self._alphas.size:
             q = q.T
-        q = np.sort(q, axis=1)                                          # monotone CDF
+        return np.sort(q, axis=1)                                          # monotone CDF
+
+    def _predictive_quantiles(self, X) -> np.ndarray:
+        """Return sorted ``(n_test, n_alphas)`` predicted quantiles.
+
+        Memoised on a single-entry content-keyed cache so repeated calls on the
+        same feature matrix reuse the TabICL forward pass (the dominant cost).
+        Batching bounds peak memory in autoregressive / chained sampling.
+        """
+        X_arr = np.asarray(X.values if hasattr(X, "values") else X)
+        key = self._cache_key(X_arr)
+        if self._quant_cache is not None and self._quant_cache[0] == key:
+            return self._quant_cache[1]
+
+        bs = self._prediction_batch_size
+        if len(X_arr) <= bs:
+            q = self._predict_chunk(X_arr)
+        else:
+            q = np.vstack([
+                self._predict_chunk(X_arr[i : i + bs])
+                for i in range(0, len(X_arr), bs)
+            ])
+
         self._quant_cache = (key, q)             # bounded to one entry
         return q
 
