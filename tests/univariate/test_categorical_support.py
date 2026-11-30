@@ -50,6 +50,7 @@ EXPECTED_FLAGS = {
     ("pytabkit", "PytabkitTabMDWrapper"): True,
     ("kumo", "KumoTabularWrapper"): True,
     ("kumo", "KumoTabularSmallWrapper"): True,
+    ("zitra_tab", "ZitraTabWrapper"): True,
     ("tabpfn", "FinetuneTabPFNWrapper"): False,
     ("tabicl", "TabICLWrapper"): False,
     ("tabicl", "FinetuneTabICLWrapper"): False,
