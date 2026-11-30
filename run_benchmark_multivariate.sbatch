@@ -32,7 +32,7 @@ SAMPLE_SIZE="3000"                # "3000" is original
 TARGET_DIM="2"                    # target dimension d: "2" | "3" | "5" | "10"
 SOURCE="promoted_scoringbench"    # dataset source, datasets at d=2/3/5/10:
                                   #   "promoted_scoringbench"  45/36/22/6  univariate ScoringBench with promoted targets
-                                  #   "scoringbench"           51/35/20/9  KCI-flagged multitarget_datasets (git submodule)
+                                  #   "scoringbench"           49/31/17/9  KCI-flagged multitarget_datasets (git submodule, i.i.d. data/ only)
                                   #   "synthetic"              100         copula-coupled residuals
 
 # Output dir mirrors the runner's default naming so sweeps never collide.

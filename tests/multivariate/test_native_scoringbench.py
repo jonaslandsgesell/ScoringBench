@@ -1,4 +1,4 @@
-"""The ``scoringbench`` source (multitarget_datasets submodule) and the group-wise CV split."""
+"""The ``scoringbench`` source (multitarget_datasets submodule, i.i.d. only) and the CV split helper."""
 
 import numpy as np
 import pandas as pd
@@ -17,11 +17,12 @@ needs_data = pytest.mark.skipif(_DESCRIPTIONS is None, reason="multitarget_datas
 
 @needs_data
 @pytest.mark.parametrize("dim", [2, 3, 5, 10])
-def test_enumeration_uses_only_flagged_datasets_without_fixed_split(dim):
+def test_enumeration_uses_only_flagged_iid_datasets(dim):
     configs = get_source("scoringbench").enumerate_datasets(dim, 3000)
     by_slug = {slug: desc for slug, _, desc in _DESCRIPTIONS}
     expected = sorted(slug for slug, desc in by_slug.items()
-                      if desc.get(nsb.DEPENDENCE_FLAG) and not desc.get("split") and desc["d_y"] >= dim)
+                      if desc.get(nsb.DEPENDENCE_FLAG) and desc["d_y"] >= dim
+                      and not any(desc.get(k) for k in nsb.NON_IID_KEYS))
     assert [c["dataset_slug"] for c in configs] == expected  # sorted: stable --dataset_index
     assert expected, "no flagged datasets"
     for c in configs:
@@ -31,20 +32,21 @@ def test_enumeration_uses_only_flagged_datasets_without_fixed_split(dim):
 @needs_data
 def test_load_contract():
     config = get_source("scoringbench").enumerate_datasets(2, 3000)[0]
-    X, Y, *rest = nsb.load_native_scoringbench(config, target_dim=2)
+    X, Y = nsb.load_native_scoringbench(config, target_dim=2)
     assert list(Y.columns) == ["target_0", "target_1"] and len(X) == len(Y)
     assert not X.isna().any().any() and not Y.isna().any().any()
     assert all(pd.api.types.is_float_dtype(t) for t in X.dtypes)
 
 
 @needs_data
-def test_grouped_dataset_returns_aligned_groups():
-    configs = [c for c in get_source("scoringbench").enumerate_datasets(2, 3000) if c["groups"]]
-    assert configs, "expected at least one flagged dataset with group labels"
-    for config in configs:
-        X, Y, groups = nsb.load_native_scoringbench(config, target_dim=2)
-        assert len(groups) == len(X) == len(Y)
-        assert len(np.unique(groups)) >= 5
+def test_experimental_dependent_datasets_are_not_loaded():
+    folders = [folder for _, folder, _ in _DESCRIPTIONS]
+    assert all(folder.parent.parent.name == nsb.IID_DATA_SUBDIR for folder in folders)
+    dependent = nsb.DATASETS_DIR / "dependent_datasets"
+    dep_slugs = {f.parent.name[len("dataset_"):] for f in dependent.glob("*/dataset_*/description.json")}
+    assert not dep_slugs & {slug for slug, _, _ in _DESCRIPTIONS}
+    for c in get_source("scoringbench").enumerate_datasets(2, 3000):
+        assert "groups" not in c
 
 
 def test_group_folds_are_disjoint_and_cover_every_row():

@@ -16,10 +16,13 @@ submodule next to this module (:data:`DATASETS_DIR`)::
 A dataset enters the suite when its ``description.json`` carries
 ``has_conditional_multitarget_dependence: true``. The dataset repository sets that
 flag from its model-free KCI screen (``mtd-kci-screen``, d = 2: the targets stay
-dependent given X), so no screening code lives in ScoringBench. Datasets whose
-creators prescribe a fixed split (``split`` in ``description.json``) are left out
-for now; datasets with group labels (``groups``) are cross-validated group-wise
-(the loader returns the group labels, see :func:`load_native_scoringbench`).
+dependent given X), so no screening code lives in ScoringBench.
+
+Only the i.i.d. collection in ``data/`` is used. The dataset repository keeps its
+experimental non-i.i.d. datasets (group labels or a creator-prescribed split) in
+``dependent_datasets/``; they are never read here, and a dataset in ``data/``
+that declares ``groups`` or ``split`` is skipped as well, so every dataset in the
+suite is cross-validated with a plain shuffled ``KFold``.
 """
 
 from __future__ import annotations
@@ -28,7 +31,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 SOURCE_NAME = "scoringbench"
@@ -39,13 +41,20 @@ DATASETS_DIR = Path(__file__).with_name("multitarget_datasets")
 #: ``description.json`` flag set by the dataset repository's KCI screen.
 DEPENDENCE_FLAG = "has_conditional_multitarget_dependence"
 
+#: Sub-directory of the i.i.d. datasets. The repository's ``dependent_datasets/``
+#: (experimental grouped / fixed-split datasets) is deliberately not read.
+IID_DATA_SUBDIR = "data"
+
+#: ``description.json`` keys marking a dataset as non-i.i.d. (excluded).
+NON_IID_KEYS = ("groups", "split")
+
 #: Remaining feature NaNs are median-imputed (then this value for all-NaN
 #: medians), as before; the CV loop imputes again on each training fold.
 _FEATURE_NAN_FILL = 0.0
 
 
 def _data_dir(datasets_dir: str | Path | None = None) -> Path:
-    data = Path(datasets_dir or DATASETS_DIR) / "data"
+    data = Path(datasets_dir or DATASETS_DIR) / IID_DATA_SUBDIR
     if not data.is_dir():
         raise FileNotFoundError(
             f"multitarget_datasets not found at {data.parent}. Initialise the submodule with "
@@ -55,7 +64,7 @@ def _data_dir(datasets_dir: str | Path | None = None) -> Path:
 
 
 def list_descriptions(datasets_dir: str | Path | None = None) -> list[tuple[str, Path, dict]]:
-    """``(slug, folder, description)`` of every dataset in the submodule, sorted by slug."""
+    """``(slug, folder, description)`` of every i.i.d. dataset (``data/``), sorted by slug."""
     out = []
     for f in sorted(_data_dir(datasets_dir).glob("*/dataset_*/description.json")):
         out.append((f.parent.name[len("dataset_"):], f.parent,
@@ -69,8 +78,8 @@ def enumerate_native_scoringbench(target_dim: int, sample_size: int,
 
     ``target_dim`` selects the leading ``target_dim`` targets (``target_0..``, the
     column order of ``Y.parquet``; the KCI flag is computed on the first two).
-    Datasets with fewer targets are skipped rather than padded, and datasets with
-    a creator-prescribed split are skipped (not supported yet).
+    Datasets with fewer targets are skipped rather than padded, and non-i.i.d.
+    datasets (``groups`` or ``split`` in ``description.json``) are skipped.
 
     Ordering is by dataset slug so ``--dataset_index`` (SLURM arrays) maps
     deterministically.
@@ -79,12 +88,11 @@ def enumerate_native_scoringbench(target_dim: int, sample_size: int,
     n = int(sample_size)
     configs: list[dict[str, Any]] = []
     for slug, folder, desc in list_descriptions(datasets_dir):
-        if not desc.get(DEPENDENCE_FLAG) or desc.get("split"):
+        if not desc.get(DEPENDENCE_FLAG) or any(desc.get(k) for k in NON_IID_KEYS):
             continue
         targets = list(desc.get("target_cols") or [])
         if len(targets) < d:
             continue
-        groups = desc.get("groups") or None
         configs.append({
             "name": f"{slug}_d{d}",
             "id": slug,
@@ -93,8 +101,6 @@ def enumerate_native_scoringbench(target_dim: int, sample_size: int,
             "folder": str(folder),
             "target_cols": targets[:d],          # original names, for reference
             "all_target_cols": targets,
-            "groups": ({"file": groups.get("file", "groups.parquet"), "column": groups["column"]}
-                       if groups else None),
             "target_dim": d,
             "n_samples": n,
         })
@@ -117,14 +123,12 @@ def _numeric_features(X: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_native_scoringbench(ds_config: dict[str, Any], target_dim: int | None = None):
-    """Load one dataset as ``(X, Y)``, or ``(X, Y, groups)`` when it has group labels.
+    """Load one dataset as ``(X, Y)``.
 
     ``Y`` holds the first ``d`` targets, named ``target_0 .. target_{d-1}``; rows
     with a missing value in any used target are dropped. ``X`` is ``X.parquet``
     (which never contains a target) coerced to numeric; columns that coerce
-    entirely to NaN are dropped and remaining NaNs are median-imputed. ``groups``
-    is a row-aligned array of group ids: rows of one group must not be split
-    between training and test.
+    entirely to NaN are dropped and remaining NaNs are median-imputed.
 
     Raises ``ValueError`` -- which the runner treats as "skip this dataset" --
     when the data are missing or too few rows / no features remain.
@@ -151,12 +155,4 @@ def load_native_scoringbench(ds_config: dict[str, Any], target_dim: int | None =
     X, Y = X.loc[keep], Y.loc[keep]
     X = X.fillna(X.median(numeric_only=True)).fillna(_FEATURE_NAN_FILL)
     Y.columns = [f"target_{i}" for i in range(d)]
-    X, Y = X.reset_index(drop=True), Y.reset_index(drop=True)
-
-    spec = ds_config.get("groups")
-    if not spec:
-        return X, Y
-    groups = pd.read_parquet(folder / spec["file"])[spec["column"]].to_numpy()
-    if len(groups) != len(keep):
-        raise ValueError(f"{ds_config['dataset_slug']}: {spec['file']} is not row-aligned with X/Y")
-    return X, Y, np.asarray(groups)[keep]
+    return X.reset_index(drop=True), Y.reset_index(drop=True)
