@@ -592,5 +592,14 @@
       "huggingface": null,
       "github": "https://github.com/maxmbay/ashlar"
     }
+  },
+  {
+    "model_name": "zitra_tab_3_5",
+    "organization": "Zitra",
+    "links": {
+      "paper": null,
+      "huggingface": "https://huggingface.co/tomcupr/Zitra-Tab-3.5",
+      "github": "https://github.com/tomascupr/zitra-forecast"
+    }
   }
 ]
