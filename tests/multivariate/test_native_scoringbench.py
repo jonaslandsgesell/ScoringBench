@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scoringbench.multivariate import config as cfg
 from scoringbench.multivariate import native_scoringbench as nsb
 from scoringbench.multivariate.runner import cv_fold_indices
 from scoringbench.multivariate.sources import get_source
@@ -20,13 +21,35 @@ needs_data = pytest.mark.skipif(_DESCRIPTIONS is None, reason="multitarget_datas
 def test_enumeration_uses_only_flagged_iid_datasets(dim):
     configs = get_source("scoringbench").enumerate_datasets(dim, 3000)
     by_slug = {slug: desc for slug, _, desc in _DESCRIPTIONS}
+    excluded = cfg.get_excluded_datasets()
     expected = sorted(slug for slug, desc in by_slug.items()
                       if desc.get(nsb.DEPENDENCE_FLAG) and desc["d_y"] >= dim
-                      and not any(desc.get(k) for k in nsb.NON_IID_KEYS))
+                      and not any(desc.get(k) for k in nsb.NON_IID_KEYS)
+                      and f"{slug}_d{dim}" not in excluded
+                      and slug not in excluded)
     assert [c["dataset_slug"] for c in configs] == expected  # sorted: stable --dataset_index
     assert expected, "no flagged datasets"
     for c in configs:
         assert c["name"] == f"{c['dataset_slug']}_d{dim}" and len(c["target_cols"]) == dim
+
+
+@needs_data
+def test_excluded_datasets():
+    d2_names = [c["name"] for c in get_source("scoringbench").enumerate_datasets(2, 3000)]
+    d5_names = [c["name"] for c in get_source("scoringbench").enumerate_datasets(5, 3000)]
+    d10_names = [c["name"] for c in get_source("scoringbench").enumerate_datasets(10, 3000)]
+    assert "mulan_scm1d_d2" in d2_names
+    assert "mulan_scm1d_d5" not in d5_names
+    assert "mulan_scm1d_d10" not in d10_names
+
+
+def test_excluded_datasets_config_override(monkeypatch):
+    assert "mulan_scm1d_d5" in cfg.get_excluded_datasets()
+    assert "mulan_scm1d_d10" in cfg.get_excluded_datasets()
+    monkeypatch.setenv("SB_EXCLUDED_DATASETS", "custom_ds1, custom_ds2")
+    assert cfg.get_excluded_datasets() == {"custom_ds1", "custom_ds2"}
+    monkeypatch.setenv("SB_EXCLUDED_DATASETS", "")
+    assert cfg.get_excluded_datasets() == set()
 
 
 @needs_data

@@ -33,6 +33,8 @@ from typing import Any
 
 import pandas as pd
 
+from . import config as cfg
+
 SOURCE_NAME = "scoringbench"
 
 #: The ``multitarget_datasets`` git submodule.
@@ -86,6 +88,7 @@ def enumerate_native_scoringbench(target_dim: int, sample_size: int,
     """
     d = int(target_dim)
     n = int(sample_size)
+    excluded = cfg.get_excluded_datasets()
     configs: list[dict[str, Any]] = []
     for slug, folder, desc in list_descriptions(datasets_dir):
         if not desc.get(DEPENDENCE_FLAG) or any(desc.get(k) for k in NON_IID_KEYS):
@@ -93,8 +96,11 @@ def enumerate_native_scoringbench(target_dim: int, sample_size: int,
         targets = list(desc.get("target_cols") or [])
         if len(targets) < d:
             continue
+        name = f"{slug}_d{d}"
+        if name in excluded or slug in excluded:
+            continue
         configs.append({
-            "name": f"{slug}_d{d}",
+            "name": name,
             "id": slug,
             "source": SOURCE_NAME,
             "dataset_slug": slug,

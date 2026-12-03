@@ -2,8 +2,17 @@
 # Run the MULTIVARIATE benchmark as a SLURM array job, one dataset per task.
 # Set SOURCE and TARGET_DIM below; the array range is 0..N-1 with N from the table.
 #
-# Usage — parallel (one task per dataset), e.g. promoted_scoringbench at d=2:
-#   sbatch --array=0-44 run_benchmark_multivariate.sbatch
+# Usage — parallel (one task per dataset):
+#   scoringbench source:
+#     d=2:  sbatch --array=0-48 run_benchmark_multivariate.sbatch  (49 datasets)
+#     d=3:  sbatch --array=0-30 run_benchmark_multivariate.sbatch  (31 datasets)
+#     d=5:  sbatch --array=0-15 run_benchmark_multivariate.sbatch  (16 datasets, mulan_scm1d excluded)
+#     d=10: sbatch --array=0-7  run_benchmark_multivariate.sbatch  (8 datasets, mulan_scm1d excluded)
+#   promoted_scoringbench source:
+#     d=2:  sbatch --array=0-44 run_benchmark_multivariate.sbatch  (45 datasets)
+#     d=3:  sbatch --array=0-35 run_benchmark_multivariate.sbatch  (36 datasets)
+#     d=5:  sbatch --array=0-21 run_benchmark_multivariate.sbatch  (22 datasets)
+#     d=10: sbatch --array=0-5  run_benchmark_multivariate.sbatch  (6 datasets)
 #
 # Usage — single dataset (e.g. dataset 7 only):
 #   sbatch --array=7 run_benchmark_multivariate.sbatch
@@ -32,7 +41,7 @@ SAMPLE_SIZE="3000"                # "3000" is original
 TARGET_DIM="2"                    # target dimension d: "2" | "3" | "5" | "10"
 SOURCE="promoted_scoringbench"    # dataset source, datasets at d=2/3/5/10:
                                   #   "promoted_scoringbench"  45/36/22/6  univariate ScoringBench with promoted targets
-                                  #   "scoringbench"           49/31/17/9  KCI-flagged multitarget_datasets (git submodule, i.i.d. data/ only)
+                                  #   "scoringbench"           49/31/16/8  KCI-flagged multitarget_datasets (mulan_scm1d excluded at d=5/10)
                                   #   "synthetic"              100         copula-coupled residuals
 
 # Output dir mirrors the runner's default naming so sweeps never collide.

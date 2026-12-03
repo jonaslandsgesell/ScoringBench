@@ -6,6 +6,8 @@ real-data feature promotion) and Source 2 (``--source synthetic``: nonlinear
 conditional means with randomized R-vine residuals).
 """
 
+import os
+
 # ---------------------------------------------------------------------------
 # Shared CV constants (both sources; mirrors univariate)
 # ---------------------------------------------------------------------------
@@ -32,7 +34,7 @@ TARGET_DIM = 2
 # (The energy-score term-2 estimator 1/(m(m-1)) Σ_{i≠j} is unbiased for every
 # m ≥ 2, but its variance — and the variogram/DSS moment estimates — still
 # shrink with m, so a shared m is required for a fair leaderboard.)
-N_DRAWS = 600
+N_DRAWS = int(os.environ.get("SB_N_DRAWS", 600))   # override for memory-bound chained sampling
 
 # ---------------------------------------------------------------------------
 # Monte-Carlo convergence diagnostic (MPSRF / multivariate Gelman–Rubin)
@@ -78,3 +80,23 @@ SYNTHETIC_DECAY = 0.8
 SYNTHETIC_TAU_UPPER = 1.0
 SYNTHETIC_N_DATASETS = 100
 SYNTHETIC_DATA_SUBDIR = "datasets/synthetic"
+
+# ---------------------------------------------------------------------------
+# Excluded datasets (e.g. extremely slow runtimes / prohibitive feature dims)
+# ---------------------------------------------------------------------------
+# Matches either the qualified dataset name (e.g. "mulan_scm1d_d5", "mulan_scm1d_d10")
+# or the base dataset slug (e.g. "mulan_scm1d").
+# Overridable / extendable via environment variable SB_EXCLUDED_DATASETS (comma-separated).
+EXCLUDED_DATASETS: set[str] = {
+    "mulan_scm1d_d5",
+    "mulan_scm1d_d10",
+}
+
+
+def get_excluded_datasets() -> set[str]:
+    """Return the set of dataset names / slugs excluded from the benchmark."""
+    raw = os.environ.get("SB_EXCLUDED_DATASETS")
+    if raw is not None:
+        return {s.strip() for s in raw.split(",") if s.strip()}
+    return set(EXCLUDED_DATASETS)
+

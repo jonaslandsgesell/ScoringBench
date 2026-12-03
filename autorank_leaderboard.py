@@ -49,6 +49,12 @@ except Exception as _exc:  # pragma: no cover - import guard
     )
     _DISCRETE_NAN_KEYS = set()
 
+try:
+    from scoringbench.multivariate.config import get_excluded_datasets as _get_mv_excluded
+    _EXCLUDED_DATASETS = _get_mv_excluded()
+except Exception:
+    _EXCLUDED_DATASETS = {"mulan_scm1d_d5", "mulan_scm1d_d10"}
+
 # Nominal central-interval coverage levels (%) reported per fold as
 # coverage_{level}. Each is a *marginal* coverage probability: one nominal
 # level, marginalized over all test rows of the fold.
@@ -164,8 +170,11 @@ def load_metric_matrix(root, metric, *, coverage_target: float | None = None):
             if df.empty or metric not in df.columns: continue
             discrete_datasets |= _discrete_datasets(df)
             for _, row in df.iterrows():
+                ds_name = row.get('dataset', 'unknown')
+                if ds_name in _EXCLUDED_DATASETS:
+                    continue
                 data.append({
-                    "dataset": row.get('dataset', 'unknown'),
+                    "dataset": ds_name,
                     "fold": row.get('fold', 0),
                     "model": model,
                     "score": float(row[metric]),
@@ -283,8 +292,11 @@ def load_metric_long_format(root, metric):
             models_seen.add(model)
             discrete_datasets |= _discrete_datasets(df)
             for _, row in df.iterrows():
+                ds_name = row.get('dataset', 'unknown')
+                if ds_name in _EXCLUDED_DATASETS:
+                    continue
                 data.append({
-                    "dataset": row.get('dataset', 'unknown'),
+                    "dataset": ds_name,
                     "fold": row.get('fold', 0),
                     "model": model,
                     "score": float(row[metric]),

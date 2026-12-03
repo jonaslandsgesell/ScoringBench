@@ -20,6 +20,12 @@ from pathlib import Path
 
 import pandas as pd
 
+try:
+    from scoringbench.multivariate.config import get_excluded_datasets as _get_mv_excluded
+    _EXCLUDED_DATASETS = _get_mv_excluded()
+except Exception:
+    _EXCLUDED_DATASETS = {"mulan_scm1d_d5", "mulan_scm1d_d10"}
+
 
 def _detect_parquet_engine():
     try:
@@ -93,6 +99,9 @@ def aggregate(raw_dir: Path, out_dir: Path) -> dict[str, int]:
 
         # Read all dataset parquet files for this model
         for ds_fname in dataset_files:
+            ds_stem = ds_fname.removesuffix(".parquet")
+            if ds_stem in _EXCLUDED_DATASETS:
+                continue
             ds_fpath = model_dir / ds_fname
             try:
                 df = pd.read_parquet(ds_fpath, engine=engine)
