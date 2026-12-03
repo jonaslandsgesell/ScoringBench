@@ -601,5 +601,14 @@
       "huggingface": "https://huggingface.co/tomcupr/Zitra-Tab-3.5",
       "github": "https://github.com/tomascupr/zitra-forecast"
     }
+  },
+  {
+    "model_name": "tabpfn_v4_api",
+    "organization": "Prior Labs",
+    "links": {
+      "paper": null,
+      "huggingface": null,
+      "github": "https://github.com/PriorLabs/tabpfn-client"
+    }
   }
 ]

@@ -42,6 +42,7 @@ def _toy(n=60, seed=0):
 EXPECTED_FLAGS = {
     ("catboost_wrapper", "CatBoostQuantileWrapper"): True,
     ("tabpfn", "TabPFNWrapper"): True,
+    ("tabpfn_client", "TabPFNClientWrapper"): True,
     ("lightpfn", "LightPFNWrapper"): True,
     ("causilo", "CausiloWrapper"): True,
     ("ashlar_dressed_wrapper", "AshlarDressedWrapper"): True,

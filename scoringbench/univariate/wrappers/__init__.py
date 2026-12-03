@@ -5,6 +5,7 @@ live in their own sub-modules:
 
     wrappers/base.py                  — DistributionPrediction, ProbabilisticWrapper
     wrappers/tabpfn.py                — TabPFNWrapper
+    wrappers/tabpfn_client.py         — TabPFNClientWrapper (hosted API, e.g. TabPFN-4)
     wrappers/tabicl.py                — TabICLWrapper
     wrappers/xgb_vector.py            — XGBVectorWrapper
     wrappers/synthefy.py              — SynthefyWrapper
@@ -37,6 +38,7 @@ _OPTIONAL = [
     ("CausiloWrapper", "causilo"),
     ("SynthefyWrapper", "synthefy"),
     ("TabPFNWrapper", "tabpfn"), ("FinetuneTabPFNWrapper", "tabpfn"),
+    ("TabPFNClientWrapper", "tabpfn_client"),
     ("TabDPTWrapper", "tabdpt"),
     ("TabICLWrapper", "tabicl"), ("FinetuneTabICLWrapper", "tabicl"),
     ("KumoTabularWrapper", "kumo"),
@@ -92,6 +94,7 @@ __all__ = [
     "grid_density_to_distribution",
     "TabPFNWrapper",
     "FinetuneTabPFNWrapper",
+    "TabPFNClientWrapper",
     "TabDPTWrapper",
     "TabICLWrapper",
     "FinetuneTabICLWrapper",

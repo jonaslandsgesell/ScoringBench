@@ -32,6 +32,7 @@ from .wrappers import (
     SynthefyWrapper,
     TabPFNWrapper,
     FinetuneTabPFNWrapper,
+    TabPFNClientWrapper,
     FinetuneTabICLWrapper,
     TabICLWrapper,
     KumoTabularSmallWrapper,
@@ -202,6 +203,8 @@ MODELS = {
     "tabpfn_v3": lambda: TabPFNWrapper(model_path=MODEL_PATH_MAP["v3"], ignore_pretraining_limits=True),
     "tabpfn_v3_5": lambda: TabPFNWrapper(model_version="v3.5", ignore_pretraining_limits=True),
     "tabpfn_v3_5_fast": lambda: TabPFNWrapper(model_version="v3.5-fast", ignore_pretraining_limits=True),
+    # TabPFN-4 is API-only (tabpfn-client>=0.11.2); needs TABPFN_TOKEN and uses API credits.
+    "tabpfn_v4_api": lambda: TabPFNClientWrapper(model_path="v4_default"),
     **dict_finetuned_tabpfn_models,
     "finetune_tabpfn_realv2_5_mse": lambda: FinetuneTabPFNWrapper(
         device="cuda",
