@@ -17,6 +17,9 @@ Coverage
     - matches the closed form (y-μ)ᵀΣ⁻¹(y-μ) + logdet Σ on a fixed ensemble,
     - propriety (well-located ensemble beats a shifted one) in expectation.
 * Point metrics: mean Euclidean error, RMSE, and element-wise MAE.
+* HDR coverage: matches a reference sklearn split-KDE implementation, is nominal
+  for calibrated forecasts, detects over/under-dispersion, and counts an
+  observation in the empty gap between two predicted modes as uncovered.
 """
 
 from __future__ import annotations
@@ -32,7 +35,9 @@ import torch
 from scoringbench.multivariate.cv import run_fold
 from scoringbench.multivariate.estimators import cross_norm_expectation, pairwise_norm_expectation
 from scoringbench.multivariate.metrics import (
+    COVERAGE_LEVELS,
     ENERGY_BETAS,
+    HDR_COVERAGE_KEYS,
     SCORING_RULE_KEYS,
     VARIOGRAM_ORDERS,
     _avg_marginal_energy_scores,
@@ -40,7 +45,9 @@ from scoringbench.multivariate.metrics import (
     _energy_scores,
     _geometric_median,
     _variogram_scores,
+    _hdr_split,
     compute_elementwise_mae,
+    compute_hdr_coverage,
     compute_mean_euclidean_error,
     compute_metrics,
     compute_point_metrics,
@@ -542,7 +549,8 @@ def test_compute_metrics_merges_point_and_rules():
     y = rng.normal(size=(5, 3))
     full = compute_metrics(make_pred(samples), y)
     rules = compute_scoring_rules(make_pred(samples), y)
-    assert set(full) == set(rules) | {"mean_euclidean_error", "rmse", "elementwise_mae"}
+    assert set(full) == set(rules) | set(HDR_COVERAGE_KEYS) | {
+        "mean_euclidean_error", "rmse", "elementwise_mae"}
 
 
 def test_run_fold_includes_all_scoring_rules_and_point_metrics():
@@ -560,7 +568,7 @@ def test_run_fold_includes_all_scoring_rules_and_point_metrics():
     expected_rules = compute_scoring_rules(pred, targets.to_numpy())
     expected_point = compute_point_metrics(pred, targets.to_numpy())
 
-    assert set(metrics) == set(SCORING_RULE_KEYS) | set(expected_point) | {
+    assert set(metrics) == set(SCORING_RULE_KEYS) | set(HDR_COVERAGE_KEYS) | set(expected_point) | {
         "fit_time", "predict_time", "train_time",
     }
     assert {key: metrics[key] for key in SCORING_RULE_KEYS} == pytest.approx(expected_rules)
@@ -585,3 +593,86 @@ def test_run_fold_requires_predictive_samples():
     assert metrics["error"] == "Predictive samples are required"
     assert "elementwise_mae" not in metrics
     model.predict.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# HDR coverage
+# ---------------------------------------------------------------------------
+
+def _reference_hdr_coverage(samples, y):
+    """Per-instance sklearn reference: StandardScaler, Scott-bandwidth Gaussian
+    KDE on the fit half, threshold = (1-τ)-quantile on the held-out half."""
+    from sklearn.neighbors import KernelDensity
+    from sklearn.preprocessing import StandardScaler
+
+    fit, cal = (t.numpy() for t in _hdr_split(samples.shape[1]))
+    covered = {lvl: 0 for lvl in COVERAGE_LEVELS}
+    for draws, obs in zip(samples, y):
+        scaler = StandardScaler().fit(draws)
+        kde = KernelDensity(bandwidth="scott").fit(scaler.transform(draws[fit]))
+        log_cal = kde.score_samples(scaler.transform(draws[cal]))
+        log_y = kde.score_samples(scaler.transform(obs[None]))[0]
+        for lvl in COVERAGE_LEVELS:
+            covered[lvl] += log_y >= np.quantile(log_cal, 1 - lvl / 100)
+    return {f"coverage_{lvl}": c / len(y) for lvl, c in covered.items()}
+
+
+def test_hdr_coverage_matches_sklearn_reference():
+    rng = np.random.default_rng(50)
+    samples = rng.normal(size=(25, 120, 3)) * np.array([1.0, 3.0, 0.2])
+    y = rng.normal(size=(25, 3)) * np.array([1.0, 3.0, 0.2])
+    assert compute_hdr_coverage(make_pred(samples), y) == _reference_hdr_coverage(samples, y)
+
+
+def test_hdr_coverage_keys_and_range():
+    rng = np.random.default_rng(51)
+    out = compute_hdr_coverage(make_pred(rng.normal(size=(6, 40, 2))), rng.normal(size=(6, 2)))
+    assert tuple(out) == HDR_COVERAGE_KEYS
+    assert all(isinstance(v, float) and 0.0 <= v <= 1.0 for v in out.values())
+
+
+@pytest.mark.parametrize("d", [2, 5])
+def test_hdr_coverage_nominal_when_calibrated(d):
+    rng = np.random.default_rng(52 + d)
+    n, m = 1500, 300
+    cov = 0.6 * np.ones((d, d)) + 0.4 * np.eye(d)
+    L = np.linalg.cholesky(cov)
+    samples = rng.normal(size=(n, m, d)) @ L.T
+    y = rng.normal(size=(n, d)) @ L.T
+    out = compute_hdr_coverage(make_pred(samples), y)
+    for lvl in COVERAGE_LEVELS:
+        # binomial SE <= 0.013 at n=1500; allow ~4 SE incl. quantile discreteness
+        assert out[f"coverage_{lvl}"] == pytest.approx(lvl / 100, abs=0.05)
+
+
+def test_hdr_coverage_detects_dispersion_errors():
+    rng = np.random.default_rng(53)
+    samples = rng.normal(size=(800, 200, 3))
+    y = rng.normal(size=(800, 3))
+    over = compute_hdr_coverage(make_pred(1.5 * samples), y)
+    under = compute_hdr_coverage(make_pred(0.6 * samples), y)
+    assert over["coverage_80"] > 0.9
+    assert under["coverage_80"] < 0.6
+
+
+def test_hdr_coverage_gap_between_modes_is_uncovered():
+    """Bimodal forecast, observations at the empty centre: outside every HDR
+    (a convex / center-outward region would wrongly call them central)."""
+    rng = np.random.default_rng(54)
+    n, m = 200, 400
+    modes = rng.choice([-3.0, 3.0], size=(n, m, 1))
+    samples = np.concatenate([modes, np.zeros((n, m, 1))], axis=-1)
+    samples += 0.5 * rng.normal(size=(n, m, 2))
+    y = 0.1 * rng.normal(size=(n, 2))
+    out = compute_hdr_coverage(make_pred(samples), y)
+    assert out["coverage_80"] < 0.05
+
+
+def test_hdr_coverage_is_invariant_to_draw_order_structure():
+    """The seeded split keeps coverage valid when a model emits sorted draws."""
+    rng = np.random.default_rng(55)
+    samples = rng.normal(size=(1000, 200, 2))
+    y = rng.normal(size=(1000, 2))
+    sorted_samples = np.take_along_axis(samples, np.argsort(samples[..., :1], axis=1), axis=1)
+    out = compute_hdr_coverage(make_pred(sorted_samples), y)
+    assert out["coverage_80"] == pytest.approx(0.8, abs=0.05)

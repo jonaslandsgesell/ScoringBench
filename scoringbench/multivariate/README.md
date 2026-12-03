@@ -2,7 +2,8 @@
 
 The multivariate benchmark evaluates **purely sample-based** models on
 `d`-dimensional targets using proper scoring rules that are estimated directly
-from draws (energy score, variogram score, Dawid-Sebastiani).
+from draws (energy score, variogram score, Dawid-Sebastiani), plus a
+sample-based highest-density-region (HDR) coverage diagnostic.
 
 Everything lives under `scoringbench/multivariate/`; edit
 `scoringbench/multivariate/models.py` (`MODELS`) to add / swap models.
@@ -52,6 +53,33 @@ conditional CDF, so computing cCRPS would require extra distributional/derivatio
 machinery (copula h-functions) this benchmark avoids. The leaderboard ranks
 `conditional_crps` over `chained` + `independent`; the other models simply omit
 the column.
+
+### HDR coverage (`coverage_{20,40,60,80,90,95}`) — all models
+
+The multivariate analogue of central-interval coverage, computed from the draws
+alone, so every model reports it. For each test row, the draws are
+standardized per coordinate and split in half with a fixed seeded permutation.
+A Gaussian KDE with Scott's bandwidth is fitted on one half and evaluated on
+the other half and on the observation `y`. `y` lies inside the level-τ
+highest-density region (HDR) if its estimated density is at least the
+(1−τ)-quantile of the held-out draws' densities. `coverage_τ` is the fraction of
+test rows covered.
+
+- **Valid in any dimension.** Under a calibrated forecast, `y` and the
+  held-out draws are exchangeable, so coverage is nominal for any `d` and any
+  bandwidth. The KDE only shapes the regions; it is never assumed to be the
+  true density.
+- **Multimodal-aware.** HDRs can be disconnected. An observation in the empty
+  gap between two predicted modes counts as *outside*, whereas a center-outward
+  or elliptical region would call it central.
+- **A diagnostic, not a scoring rule.** Values are raw fractions with nominal
+  value τ. Like the univariate `coverage_*` columns, the leaderboard ranks
+  `|coverage_τ − τ|` (`absolute_marginal_coverage_error_τ`) and their mean over
+  the six levels (`mean_absolute_marginal_coverage_error`). Coverage above τ
+  means the predictive is too wide; coverage below τ means it is too narrow
+  or misplaced.
+- **Cheap.** A full fold (600 rows × 600 draws) takes about 0.1 s on CPU, around
+  1% of the energy/variogram scoring time.
 
 ## Dataset sources (`--source`)
 
@@ -246,6 +274,6 @@ python aggregate_datasets.py \
 
 # Statistical rankings + critical-difference diagrams over all multivariate
 # scoring rules (energy_score_beta_*, variogram_score_p_*, dawid_sebastiani,
-# and conditional_crps for the chained models, ...)
+# conditional_crps for the chained models, and the HDR coverage errors, ...)
 python autorank_leaderboard.py --output_dir output_multivariate_d3_n3000
 ```

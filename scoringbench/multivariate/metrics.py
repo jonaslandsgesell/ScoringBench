@@ -32,6 +32,9 @@ numeric metrics plus point metrics (``mean_euclidean_error``, ``rmse``,
 ``elementwise_mae``).  The
 keys are plain numeric columns so ``autorank_leaderboard.py`` treats them all as
 ascending (lower = better), exactly like the univariate energy-score columns.
+The one exception is the HDR coverage diagnostic ``coverage_{level}``
+(:func:`compute_hdr_coverage`), a raw coverage fraction like its univariate
+namesake: the leaderboard ranks its absolute error ``|coverage - level/100|``.
 """
 
 from __future__ import annotations
@@ -57,6 +60,15 @@ VARIOGRAM_ORDERS = [0.5, 1.0]
 # Small ridge added to the ensemble covariance before inversion / log-det so the
 # Dawid–Sebastiani score stays finite when a marginal is (near-)degenerate.
 _DSS_RIDGE = 1e-6
+# Nominal HDR coverage levels (%), reported as coverage_{level}. Same grid as the
+# univariate central-interval coverage so the leaderboard's coverage-error
+# columns (|coverage - nominal| and their mean, ``amce``) apply unchanged.
+COVERAGE_LEVELS = (20, 40, 60, 80, 90, 95)
+# Seed of the fixed KDE-fit / held-out split of the draws (identical for every
+# instance and model, so coverage differences come from the forecasts only).
+_HDR_SPLIT_SEED = 0
+# Max float64 elements of one HDR distance block (~0.5 GB), bounds peak memory.
+_HDR_CHUNK_ELEMS = 64_000_000
 
 
 def _fmt(x: float) -> str:
@@ -119,6 +131,7 @@ def compute_metrics(pred: MultivariateSamplePrediction, y_true: np.ndarray) -> d
     return {
         **compute_point_metrics(pred, y_true),
         **compute_scoring_rules(pred, y_true),
+        **compute_hdr_coverage(pred, y_true),
     }
 
 
@@ -294,6 +307,107 @@ def compute_scoring_rules(pred: MultivariateSamplePrediction, y_true: np.ndarray
         torch.cuda.empty_cache()
         return _scoring_rules_on_device(pred.samples, y, torch.device("cpu"))
 
+
+# ---------------------------------------------------------------------------
+# Highest-density-region (HDR) central coverage
+# ---------------------------------------------------------------------------
+
+def _hdr_split(m: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fixed random half split of the draw index (same for every instance/model).
+
+    A seeded permutation instead of "first half" keeps the split valid even if a
+    model emits its draws in a structured order (e.g. sorted or blocked)."""
+    perm = torch.randperm(m, generator=torch.Generator().manual_seed(_HDR_SPLIT_SEED))
+    n_fit = m // 2
+    return perm[:n_fit], perm[n_fit:]
+
+
+@force_precision(torch.float64)
+def _hdr_coverage(samples: torch.Tensor, y: torch.Tensor, levels=None) -> dict:
+    """Split-sample KDE highest-density-region coverage (see compute_hdr_coverage)."""
+    levels = COVERAGE_LEVELS if levels is None else levels
+    n_test, m, d = samples.shape
+    if m < 4:  # a diagnostic must never sink a fold: report it as unavailable
+        warnings.warn(f"HDR coverage needs at least 4 draws per instance, got {m}; "
+                      "reporting NaN.", RuntimeWarning, stacklevel=3)
+        return {f"coverage_{lvl}": float("nan") for lvl in levels}
+    fit_idx, cal_idx = _hdr_split(m)
+    fit_idx, cal_idx = fit_idx.to(samples.device), cal_idx.to(samples.device)
+    n_fit = fit_idx.numel()
+    # Scott's rule on standardized data, as sklearn's KernelDensity(bandwidth="scott").
+    h = n_fit ** (-1.0 / (d + 4))
+    alphas = torch.tensor([1.0 - lvl / 100.0 for lvl in levels],
+                          dtype=samples.dtype, device=samples.device)
+
+    covered = torch.zeros(len(levels), dtype=samples.dtype, device=samples.device)
+    # Peak memory per chunk ~ chunk * (m/2 + 1) * (m/2) doubles.
+    chunk = max(1, int(_HDR_CHUNK_ELEMS // max(1, (m // 2 + 1) * n_fit)))
+    for s in range(0, n_test, chunk):
+        X = samples[s:s + chunk]                                      # (b, m, d)
+        Y = y[s:s + chunk, None, :]                                   # (b, 1, d)
+        # Per-instance StandardScaler fitted on the draws only (ddof=0; a
+        # constant coordinate gets scale 1, as in sklearn).
+        mu = X.mean(dim=1, keepdim=True)
+        sd = X.std(dim=1, unbiased=False, keepdim=True)
+        sd = torch.where(sd > 0, sd, torch.ones_like(sd))
+        Z, Zy = (X - mu) / sd, (Y - mu) / sd
+        A = Z[:, fit_idx]                                             # KDE support
+        Q = torch.cat([Z[:, cal_idx], Zy], dim=1)                     # held-out + y
+        # Gaussian-kernel log density up to an additive constant shared by all
+        # query points of an instance (constants cancel in the comparison).
+        logf = torch.logsumexp(-0.5 * torch.cdist(Q, A).square() / h ** 2, dim=-1)
+        log_cal, log_y = logf[:, :-1], logf[:, -1]
+        # y is inside the level-(1-α) HDR iff log f(y) >= α-quantile of log f
+        # over the held-out draws (numpy/torch default linear interpolation).
+        thr = torch.quantile(log_cal, alphas, dim=1)                  # (L, b)
+        covered += (log_y[None, :] >= thr).sum(dim=1).to(samples.dtype)
+    return {f"coverage_{lvl}": float(c / n_test) for lvl, c in zip(levels, covered)}
+
+
+def compute_hdr_coverage(pred: MultivariateSamplePrediction, y_true: np.ndarray) -> dict:
+    """Empirical coverage of the predictive highest-density regions (HDRs).
+
+    The multivariate analogue of central-interval coverage, estimated purely from
+    the draws. For each test instance (per-instance ``StandardScaler`` on the
+    draws, fixed seeded half split of the draws):
+
+    1. fit a Gaussian KDE (Scott bandwidth) on one half of the draws;
+    2. evaluate it on the other, held-out half and on the observation ``y``;
+    3. the level-τ HDR is ``{x : f̂(x) ≥ t_τ}`` with ``t_τ`` the ``(1-τ)``-quantile
+       of ``f̂`` over the held-out draws; ``y`` is covered iff ``f̂(y) ≥ t_τ``.
+
+    ``coverage_{τ}`` is the fraction of test rows covered. Because ``y`` and the
+    held-out draws are exchangeable under a calibrated forecast, the coverage is
+    nominal (up to the quantile's O(2/m) discreteness) for any dimension and any
+    bandwidth — the KDE only shapes the regions, it is never assumed correct.
+    HDRs may be disconnected, so multimodal forecasts are handled properly: an
+    observation in the empty gap between two predicted modes counts as *outside*.
+
+    Coverage is a calibration diagnostic, not a proper scoring rule: values are
+    raw fractions (nominal = τ); the leaderboard ranks ``|coverage_τ - τ|``.
+    """
+    y = np.asarray(y_true, dtype=float)
+    if y.ndim == 1:
+        y = y[:, None]
+
+    def _run(device: torch.device) -> dict:
+        s = torch.as_tensor(pred.samples, dtype=torch.float64, device=device)
+        return _hdr_coverage(s, torch.as_tensor(y, dtype=torch.float64, device=device))
+
+    device = _compute_device()
+    if device.type != "cuda":
+        return _run(device)
+    try:
+        return _run(device)
+    except torch.cuda.OutOfMemoryError:
+        warnings.warn("HDR coverage ran out of CUDA memory; retrying on CPU.",
+                      RuntimeWarning, stacklevel=2)
+        torch.cuda.empty_cache()
+        return _run(torch.device("cpu"))
+
+
+# Metric keys produced by compute_hdr_coverage.
+HDR_COVERAGE_KEYS = tuple(f"coverage_{lvl}" for lvl in COVERAGE_LEVELS)
 
 # Metric keys produced by compute_scoring_rules.
 SCORING_RULE_KEYS = (
