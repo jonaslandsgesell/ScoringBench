@@ -52,6 +52,7 @@ EXPECTED_FLAGS = {
     ("kumo", "KumoTabularWrapper"): True,
     ("kumo", "KumoTabularSmallWrapper"): True,
     ("zitra_tab", "ZitraTabWrapper"): True,
+    ("tabsil", "TabSilWrapper"): True,
     ("tabpfn", "FinetuneTabPFNWrapper"): False,
     ("tabicl", "TabICLWrapper"): False,
     ("tabicl", "FinetuneTabICLWrapper"): False,
@@ -305,6 +306,9 @@ def _unseen_factories():
     add("causilo", "causilo", lambda: __import__(
         "scoringbench.univariate.wrappers.causilo", fromlist=["x"]
     ).CausiloWrapper(n_estimators=1, model_version=_causilo_model_version()))
+    add("tabsil", "tabsil", lambda: __import__(
+        "scoringbench.univariate.wrappers.tabsil", fromlist=["x"]
+    ).TabSilWrapper(n_estimators=1))
     add("kumo_small", "sdm", lambda: __import__(
         "scoringbench.univariate.wrappers.kumo", fromlist=["x"]
     ).KumoTabularSmallWrapper())
