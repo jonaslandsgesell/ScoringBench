@@ -11,6 +11,11 @@ import os
 import numpy as np
 
 from .base import DistributionPrediction, ProbabilisticWrapper
+from .quantile_based import quantiles_to_distribution
+
+# Thinking-mode fits return only mean / median / quantiles for regression, with
+# quantiles in [0.001, 0.999]; the same 999-level bank as the Kumo wrapper.
+_THINKING_QUANTILE_LEVELS = np.linspace(0.001, 0.999, 999)
 
 
 class TabPFNClientWrapper(ProbabilisticWrapper):
@@ -36,7 +41,17 @@ class TabPFNClientWrapper(ProbabilisticWrapper):
     access_token : str | None
         API token; defaults to the ``TABPFN_TOKEN`` environment variable.
     **kwargs
-        Forwarded to ``tabpfn_client.TabPFNRegressor`` (e.g. ``n_estimators``).
+        Forwarded to ``tabpfn_client.TabPFNRegressor`` (e.g. ``n_estimators``,
+        ``thinking_effort``).
+
+    Thinking mode (``thinking_effort`` set or ``thinking_mode=True``): the server
+    spends extra fit-time compute, and the fit runs as an async job (up to an
+    hour, billed). A thinking fit cannot return the bar distribution
+    (``output_type="full"`` is rejected), so the predictive distribution is built
+    from the 999-quantile bank ``linspace(0.001, 0.999, 999)`` via
+    :func:`quantiles_to_distribution`, with the mean set to thinking's ``"mean"``
+    output (the prediction that scores best on ``thinking_metric``; the mean for
+    the default RMSE).
     """
 
     # The client forwards categorical_features_indices to the server.
@@ -73,10 +88,29 @@ class TabPFNClientWrapper(ProbabilisticWrapper):
         self._model.fit(X, np.asarray(y, dtype=float))
         return self
 
+    @property
+    def _thinking(self) -> bool:
+        return bool(self.kwargs.get("thinking_mode") or self.kwargs.get("thinking_effort"))
+
     def predict(self, X) -> np.ndarray:
+        if self._thinking:
+            return np.asarray(self._model.predict(X, output_type="mean"), dtype=np.float64)
         return self.predict_distribution(X).mean
 
+    def _predict_distribution_thinking(self, X) -> DistributionPrediction:
+        q = self._model.predict(
+            X, output_type="quantiles", quantiles=_THINKING_QUANTILE_LEVELS.tolist()
+        )
+        q = np.stack([np.asarray(col, dtype=np.float64) for col in q], axis=1)  # (n, 999)
+        mean = np.asarray(self._model.predict(X, output_type="mean"), dtype=np.float64)
+        return quantiles_to_distribution(
+            q, _THINKING_QUANTILE_LEVELS, mean=mean.reshape(-1),
+            y_range=self._y_train_range, train_range=self._y_train_range,
+        )
+
     def predict_distribution(self, X) -> DistributionPrediction:
+        if self._thinking:
+            return self._predict_distribution_thinking(X)
         full = self._model.predict(X, output_type="full")
 
         # Bars outside a row's support come back as -inf (the client restores them).

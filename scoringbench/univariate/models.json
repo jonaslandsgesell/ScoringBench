@@ -612,6 +612,15 @@
     }
   },
   {
+    "model_name": "tabpfn_v4_api_thinking_medium",
+    "organization": "Prior Labs",
+    "links": {
+      "paper": null,
+      "huggingface": null,
+      "github": "https://github.com/PriorLabs/tabpfn-client"
+    }
+  },
+  {
     "model_name": "tabsil_v1_5",
     "organization": "Aiden-Jeon",
     "links": {

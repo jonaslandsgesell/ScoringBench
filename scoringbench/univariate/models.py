@@ -206,6 +206,11 @@ MODELS = {
     "tabpfn_v3_5_fast": lambda: TabPFNWrapper(model_version="v3.5-fast", ignore_pretraining_limits=True),
     # TabPFN-4 is API-only (tabpfn-client>=0.11.2); needs TABPFN_TOKEN and uses API credits.
     "tabpfn_v4_api": lambda: TabPFNClientWrapper(model_path="v4_default"),
+    # TabPFN-4 API with thinking mode (extra server-side fit-time compute), effort "medium",
+    # server-default thinking metric. Each fit can take up to 60 min and is billed.
+    "tabpfn_v4_api_thinking_medium": lambda: TabPFNClientWrapper(
+        model_path="v4_default", thinking_effort="medium"
+    ),
     **dict_finetuned_tabpfn_models,
     "finetune_tabpfn_realv2_5_mse": lambda: FinetuneTabPFNWrapper(
         device="cuda",
