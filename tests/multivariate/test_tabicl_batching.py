@@ -2,7 +2,9 @@
 
 Validates that batching test predictions in TabICLSampler:
 1. Yields 100% bit-identical quantiles, samples, CDF values, and quantiles
-   compared to unbatched prediction (max absolute difference == 0.0).
+   compared to unbatched prediction (max absolute difference == 0.0) for the
+   batching logic (mock model); the real float32 model is checked to float32
+   precision, since batch size changes its BLAS reduction order.
 2. Actually chunks requests to ``predict`` into batches <= prediction_batch_size.
 3. Preserves the single-entry cache across repeated evaluations.
 4. Correctly rejects non-positive batch sizes.
@@ -145,7 +147,14 @@ def test_chained_tabicl_batching_bit_identical(fake_tabicl):
 
 
 def test_tabicl_real_model_bit_identical():
-    """Live verification against real TabICL library if installed (CPU)."""
+    """Live verification against real TabICL library if installed (CPU).
+
+    The batching *logic* is checked bit-exactly with the mock above.  The real
+    model runs in float32, and a different batch size changes the matmul
+    shapes inside its forward pass, so BLAS may reduce in a different order and
+    differ in the last bits (~1e-6).  Batching is therefore checked to float32
+    precision here, not bitwise.
+    """
     tabicl = pytest.importorskip("tabicl")
     from tabicl import TabICLRegressor
 
@@ -166,7 +175,5 @@ def test_tabicl_real_model_bit_identical():
     sampler_batched.fit(X_train, y_train)
     q_batched = sampler_batched._predictive_quantiles(X_test)
 
-    # Assert bit-identical
-    np.testing.assert_array_equal(q_batched, q_unbatched)
-    max_diff = np.max(np.abs(q_batched - q_unbatched))
-    assert max_diff == 0.0
+    # Identical up to float32 rounding of the model's forward pass.
+    np.testing.assert_allclose(q_batched, q_unbatched, rtol=1e-5, atol=1e-5)
