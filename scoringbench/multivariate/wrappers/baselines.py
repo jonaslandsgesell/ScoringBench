@@ -37,6 +37,7 @@ import warnings
 from typing import Callable
 
 import numpy as np
+import torch
 
 from .. import config as _config
 from ..config import N_DRAWS, SEED
@@ -56,6 +57,36 @@ from .base import MultivariateWrapper, as_2d_features, as_2d_targets
 # implements .fit(X, y), .sample(X, n, rng) -> (n_test, n), and (for the copula
 # mode) .cdf(X, y) / .quantile(X, u).
 SamplerFactory = Callable[[], object]
+
+
+def chain_orders(d: int, n_orders: int, seed: int,
+                 order: list[int] | None = None) -> list[np.ndarray]:
+    """Seeded chain permutations used for cCRPS (identity first).
+
+    Shared by the chained wrapper (which fits one chain per order) and the
+    copula wrapper (which scores its single joint along the *same* orders), so
+    their ``conditional_crps`` values use identical factorizations.  ``order``
+    pins a single explicit permutation.
+    """
+    if order is not None:
+        return [np.asarray(order, dtype=int)]
+    orders = [np.arange(d)]                             # identity: stable anchor
+    perm_rng = np.random.default_rng(int(seed) + 202)
+    seen = {tuple(orders[0].tolist())}
+    # Draw distinct permutations where feasible; fall back to duplicates
+    # only when d is too small to supply n_orders unique orders.
+    attempts = 0
+    while len(orders) < n_orders and attempts < 50 * n_orders:
+        cand = perm_rng.permutation(d)
+        attempts += 1
+        key = tuple(cand.tolist())
+        if key in seen and len(seen) < math.factorial(d):
+            continue
+        seen.add(key)
+        orders.append(cand)
+    while len(orders) < n_orders:                       # d tiny: allow repeats
+        orders.append(perm_rng.permutation(d))
+    return orders
 
 
 # ---------------------------------------------------------------------------
@@ -270,12 +301,18 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
 
     def __init__(self, sampler_factory, n_draws=int(N_DRAWS), seed=int(SEED),
                  pit_jitter: float = 1e-4, num_threads: int = 1,
-                 n_pit_folds: int = 5):
+                 n_pit_folds: int = 5, n_orders: int = 3,
+                 ccrps_draws: int | None = None):
         super().__init__(sampler_factory, n_draws=n_draws, seed=seed)
         self._pit_jitter = float(pit_jitter)
         self._num_threads = int(num_threads)
         self._n_pit_folds = int(n_pit_folds)
+        # cCRPS is scored along the same seeded orders as the chained wrapper.
+        self._n_orders = max(1, int(n_orders))
+        self._ccrps_draws = int(ccrps_draws) if ccrps_draws else int(n_draws)
         self._copula = None
+        #: Per-order diagnostics of the last ``conditional_crps`` call.
+        self.ccrps_diagnostics_: dict | None = None
 
     def _oof_pits(self, X, Y):
         """Out-of-fold PIT pseudo-observations ``U`` of shape ``(n, d)``.
@@ -374,6 +411,139 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
             out[:, :, k] = self._samplers[k].quantile_batch(X, U_k)
         return out
 
+    def conditional_crps(self, X, Y) -> float:
+        """Sample-based conditional CRPS (cCRPS) of the copula joint.
+
+        Same definition and orders as :meth:`ChainedMultiOutputWrapper.conditional_crps`
+        (``Σ_t CRPS(P̂(y_{π(t)} | y_{π(<t)}, x), y_{π(t)})``, teacher-forced on the
+        observed earlier targets, averaged over the seeded orders of
+        :func:`chain_orders`).  For the copula model the sequential conditional is
+
+            Y_k | (Y_S = y_S, x) = F_k^{-1}( U_k | U_S = u_S ),  u_S = F_S(y_S | x),
+
+        so each term is the fair CRPS of draws of ``U_k`` from the fitted vine's
+        conditional ``C_{k|S}(· | u_S)`` mapped through the conditional marginal
+        quantile ``F_k^{-1}``.  The first chain coordinate uses the closed-form
+        marginal CRPS.  Lower is better.
+
+        Why this is sampled rather than computed from h-functions
+        ---------------------------------------------------------
+        A vine provides h-functions (Rosenblatt steps) only along its own
+        sampling sequence ``σ``: the conditional CDF of each variable given the
+        variables drawn *before it in σ*.  A chain order ``π`` that does not
+        follow ``σ`` needs ``C_{k|S}`` for sets that are not a prefix of ``σ``.
+        Then other variables ``W`` sit between ``S`` and ``k`` in the vine and
+        must be integrated out:
+
+            C_{k|S}(v | u_S) = ∫ C_{k|S,W}(v | u_S, u_W) · c(u_W | u_S) du_W.
+
+        That integral has no closed form.  Any R-vine on ``d`` variables admits a
+        closed-form ``C_{k|S}`` for every prefix of only ``2^(d-1)`` of the
+        ``d!`` orders (4/6 at d=3, 8/24 at d=4).  Refitting a vine per order is
+        not an option: simplified vines are not closed under restructuring, so
+        that would score a different model.
+
+        The CRPS does not need ``C_{k|S}`` as a formula, only draws from it.
+        Drawing ``u_W`` and ``u_k`` jointly and keeping ``u_k`` marginalises
+        ``W`` by Monte Carlo.  Every step uses only h-functions along ``σ``,
+        which always exist:
+
+        * ``S`` is a sub-vine (a sampling-order tail): reorient the vine so ``S``
+          is drawn first, then draw the remaining variables forward by inverse
+          h-functions (``Vinecop.sample_conditional``).  The ``u_k`` column is an
+          exact draw from ``C_{k|S}``.  Equal weights.
+        * ``S`` is not a sub-vine: draw the largest sub-vine ``A ⊆ S`` first,
+          then walk ``σ``.  Free variables are drawn by inverse h-functions;
+          each ``s ∈ S \\ A`` is clamped to its observed ``u_s`` and multiplies
+          the importance weight by its conditional density along ``σ``.  The
+          proposal times the weight is the vine's own density factorisation
+          with the observed values plugged in, so the normalised weights
+          target ``p(u_k, u_W | u_S)`` exactly (likelihood weighting, Bayes).
+
+        Example: D-vine ``0 – 1 – 2`` (1 in the middle), order ``π = (0, 2, 1)``.
+
+        * Position 2 needs ``C(2 | 0) = ∫ C(2 | 0, 1) c(1 | 0) du_1``, which has
+          no closed form.  ``{0}`` is a sub-vine, so draw ``u_1 ~ c(1 | u_0)``,
+          then ``u_2 ~ C(2 | u_0, u_1)``, both by inverse h-functions.  Keeping
+          ``u_2`` gives exact draws from ``C(2 | 0)``; the integral over ``u_1``
+          is never written down.
+        * Position 3 needs ``U_1 | U_0 = u_0, U_2 = u_2``.  ``{0, 2}`` is not a
+          sub-vine, because the vine draws 1 before 2.  Draw ``u_1 ~ c(1 | u_0)``,
+          keep ``u_2`` fixed, and weight by ``c(u_2 | u_0, u_1)``.  By Bayes,
+          ``p(u_1 | u_0, u_2) ∝ c(u_1 | u_0) · c(u_2 | u_0, u_1)`` = proposal ×
+          weight.
+
+        The result is the cCRPS of the fitted copula model itself, for every
+        order and every ``d``, up to Monte-Carlo error: ``O(1/√m)`` noise, an
+        ``O(1/m)`` self-normalisation bias in the weighted case, and an
+        ``O(δ²)`` finite-difference error in the weights.  It is validated
+        against closed-form Gaussian-copula and rotated-Clayton conditionals in
+        ``tests/multivariate/test_copula_ccrps.py``, including all orders at d=3
+        and d=4 that have no closed form.  Per-order weight diagnostics (minimum
+        median effective sample size) are stored in ``ccrps_diagnostics_``.  See
+        :mod:`.copula_ccrps` for the estimator.
+        """
+        from .base_sampler import crps_piecewise_linear
+        from .copula_ccrps import (
+            PIT_CLIP,
+            conditional_uniform_draws,
+            effective_sample_size,
+            weighted_fair_crps,
+        )
+
+        if not self._samplers:
+            raise RuntimeError("conditional_crps requires a fitted copula wrapper.")
+        X = as_2d_features(X)
+        Y = as_2d_targets(Y)
+        if Y.shape[1] != self._d:
+            raise ValueError(
+                f"Y has {Y.shape[1]} targets but the wrapper was fit on d={self._d}."
+            )
+        n_test, m = X.shape[0], int(self._ccrps_draws)
+
+        # Observed PITs u_k = F_k(y_k | x), clipped like the sampling path.
+        U_obs = np.column_stack([
+            np.asarray(self._samplers[k].cdf(X, Y[:, k]), dtype=np.float64)
+            for k in range(self._d)
+        ])
+        U_obs = np.clip(U_obs, PIT_CLIP, 1 - PIT_CLIP)
+        marginal_crps: list[np.ndarray | None] = [None] * self._d   # cached per target
+
+        rng = np.random.default_rng(self._seed + 303)
+        orders = chain_orders(self._d, self._n_orders, self._seed)
+        per_order = np.zeros(len(orders), dtype=np.float64)
+        diagnostics = []
+        for order_index, order in enumerate(orders):
+            order = [int(o) for o in order]
+            ccrps = np.zeros(n_test, dtype=np.float64)
+            min_median_ess, n_weighted = float(m), 0
+            for position, k in enumerate(order):
+                if position == 0 or self._copula is None:
+                    # No conditioning (first coordinate, or d == 1): marginal CRPS.
+                    if marginal_crps[k] is None:
+                        nodes = self._samplers[k]._node_tensors(X)
+                        y_t = torch.as_tensor(Y[:, k], dtype=nodes.edges.dtype,
+                                              device=nodes.edges.device)
+                        marginal_crps[k] = crps_piecewise_linear(
+                            nodes.edges, nodes.cdf, y_t).detach().cpu().numpy()
+                    ccrps += marginal_crps[k]
+                    continue
+                S = order[:position]
+                Uk, w, weighted = conditional_uniform_draws(
+                    self._copula, S, k, U_obs[:, S], m, rng,
+                    num_threads=self._num_threads)
+                Yk = self._samplers[k].quantile_batch(X, Uk)
+                ccrps += weighted_fair_crps(Yk, w, Y[:, k])
+                if weighted:
+                    n_weighted += 1
+                    min_median_ess = min(min_median_ess,
+                                         float(np.median(effective_sample_size(w))))
+            per_order[order_index] = float(ccrps.mean())
+            diagnostics.append({"order": order, "weighted_positions": n_weighted,
+                                "min_median_ess": min_median_ess})
+        self.ccrps_diagnostics_ = {"draws": m, "orders": diagnostics}
+        return float(per_order.mean())
+
 
 # ---------------------------------------------------------------------------
 # Mode C: Bayes-chained (regressor chain / product rule)
@@ -424,26 +594,7 @@ class ChainedMultiOutputWrapper(_ComposedMultiOutputWrapper):
 
     def _build_orders(self) -> list[np.ndarray]:
         """Seeded chain permutations (identity first for reproducible baseline)."""
-        d = self._d
-        if self._order is not None:
-            return [np.asarray(self._order, dtype=int)]
-        orders = [np.arange(d)]                         # identity: stable anchor
-        perm_rng = np.random.default_rng(self._seed + 202)
-        seen = {tuple(orders[0].tolist())}
-        # Draw distinct permutations where feasible; fall back to duplicates
-        # only when d is too small to supply n_orders unique orders.
-        attempts = 0
-        while len(orders) < self._n_orders and attempts < 50 * self._n_orders:
-            cand = perm_rng.permutation(d)
-            attempts += 1
-            key = tuple(cand.tolist())
-            if key in seen and len(seen) < math.factorial(d):
-                continue
-            seen.add(key)
-            orders.append(cand)
-        while len(orders) < self._n_orders:             # d tiny: allow repeats
-            orders.append(perm_rng.permutation(d))
-        return orders
+        return chain_orders(self._d, self._n_orders, self._seed, order=self._order)
 
     def _fit_dims(self, X, Y):
         self._orders = self._build_orders()

@@ -117,6 +117,8 @@ def _make_copula(sampler_factory: Callable[[], object]):
         seed=int(cfg.SEED),
         pit_jitter=float(getattr(cfg, "COPULA_PIT_JITTER", 1e-4)),
         n_pit_folds=int(getattr(cfg, "COPULA_PIT_FOLDS", 5)),
+        # cCRPS along the same seeded orders as the chained wrapper.
+        n_orders=int(getattr(cfg, "CHAINED_N_ORDERS", 3)),
     )
 
 
