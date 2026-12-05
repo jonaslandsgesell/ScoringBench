@@ -610,5 +610,14 @@
       "huggingface": null,
       "github": "https://github.com/PriorLabs/tabpfn-client"
     }
+  },
+  {
+    "model_name": "tabsil_v1_5",
+    "organization": "Aiden-Jeon",
+    "links": {
+      "paper": null,
+      "huggingface": "https://huggingface.co/aiden-jeon/tabsil-1-5/tree/dc1cdfafecbb6e0483309c3e7cf05f4b39777778",
+      "github": "https://github.com/Aiden-Jeon/tabsil/tree/v0.2.2"
+    }
   }
 ]

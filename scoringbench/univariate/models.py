@@ -65,6 +65,7 @@ from .wrappers import (
     LightPFNWrapper,
     CausalPFNWrapper,
     ZitraTabWrapper,
+    TabSilWrapper,
     resolve_mitra2_checkpoint,
 )
 from .wrappers.cde_wrapper import CDE_PRESETS
@@ -370,4 +371,6 @@ MODELS = {
     # CausalPFN v0 checkpoint (causalpfn 0.1.5), all rows t=0; temperature calibrated by in-context CV log score.
     "causalpfn_v0_1_5": lambda: CausalPFNWrapper(),
     "zitra_tab_3_5": lambda: ZitraTabWrapper(preset="frontier"),
+    # TabSil 1.5 weights (Hub commit of tag v1.5) with tabsil 0.2.2, default inference (8 members).
+    "tabsil_v1_5": lambda: TabSilWrapper(),
 }

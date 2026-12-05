@@ -66,6 +66,7 @@ _OPTIONAL = [
     ("LightPFNWrapper", "lightpfn"),
     ("CausalPFNWrapper", "causalpfn"),
     ("ZitraTabWrapper", "zitra_tab"),
+    ("TabSilWrapper", "tabsil"),
 ]
 for _name, _mod in _OPTIONAL:
     try:
@@ -127,5 +128,6 @@ __all__ = [
     "LightPFNWrapper",
     "CausalPFNWrapper",
     "ZitraTabWrapper",
+    "TabSilWrapper",
     "resolve_mitra2_checkpoint",
 ]

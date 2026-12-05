@@ -148,6 +148,16 @@ def _make_lightpfn():
     return LightPFNWrapper(device="cpu")
 
 
+def _make_tabsil():
+    """TabSil 1.5 (tabsil 0.2.2, pinned Hub weights), the benchmark's default 8 members."""
+    pytest.importorskip("tabsil")
+    from importlib.metadata import version
+    if version("tabsil") != "0.2.2":
+        pytest.skip("tabsil_v1_5 requires tabsil==0.2.2")
+    from scoringbench.univariate.wrappers.tabsil import TabSilWrapper
+    return TabSilWrapper(device=_cuda_or_cpu())
+
+
 def _make_kumo_tabular_small():
     """KumoTabular (NVIDIA/SDM) — size="small" in-context 999-quantile head.
 
@@ -403,6 +413,7 @@ MODEL_FACTORIES = [
     pytest.param(("TabICLWrapper",            _make_tabicl),       id="TabICLWrapper"),
     pytest.param(("LightPFNWrapper",          _make_lightpfn),     id="LightPFNWrapper"),
     pytest.param(("CausalPFNWrapper",         _make_causalpfn),    id="CausalPFNWrapper"),
+    pytest.param(("TabSilWrapper",            _make_tabsil),       id="TabSilWrapper"),
     pytest.param(("KumoTabularSmallWrapper",  _make_kumo_tabular_small), id="KumoTabularSmallWrapper"),
     pytest.param(("TabLDMWrapper",            _make_tabldm),       id="TabLDMWrapper"),
     pytest.param(("PytabkitRealMLPWrapper",   _make_pytabkit),     id="PytabkitRealMLPWrapper"),

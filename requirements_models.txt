@@ -32,6 +32,7 @@ sdm @ git+https://github.com/NVIDIA/structured-data-models.git
 ashlar-tabular==0.1.2  # pulls in jax, equinox, optax
 LightPFN>=1.5.1
 causalpfn==0.1.5
+tabsil==0.2.2  # TabSil 1.5 (tabsil_v1_5); weights from the Hugging Face Hub
 #limix @ git+https://github.com/limix-ldm-ai/LimiX.git@main
 #mitra-finetune @ git+https://github.com/autogluon/mitra-finetune.git@main
 #xiaomi-tabldm @ git+https://github.com/xiaomi-research/xiaomi-tabldm.git
