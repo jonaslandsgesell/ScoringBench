@@ -42,8 +42,6 @@ here imports ``scoringbench.univariate``.
 
 from __future__ import annotations
 
-import os
-
 from pathlib import Path
 from typing import Callable
 
@@ -164,14 +162,3 @@ for _base_name, _base_factory in BASE_SAMPLERS.items():
 # Direct multivariate samplers (no composition strategy applied).
 MODELS["forest_diffusion"] = _forest_diffusion
 MODELS["drforest"] = _drforest
-
-# Optional run-time filter: SB_MODELS="copula_*,drforest" keeps only the models
-# matching any of the comma-separated fnmatch patterns (e.g. to rerun one family).
-_model_patterns = [p.strip() for p in os.environ.get("SB_MODELS", "").split(",") if p.strip()]
-if _model_patterns:
-    import fnmatch
-
-    MODELS = {k: v for k, v in MODELS.items()
-              if any(fnmatch.fnmatch(k, p) for p in _model_patterns)}
-    if not MODELS:
-        raise ValueError(f"SB_MODELS={os.environ['SB_MODELS']!r} matches no model")

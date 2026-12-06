@@ -17,6 +17,7 @@ Usage
     python run_bench_regression_multivariate.py --target_dim 3 --sample_size 3000
     python run_bench_regression_multivariate.py --output_dir my_results/
     python run_bench_regression_multivariate.py --dataset_index 0   # single dataset (SLURM arrays)
+    python run_bench_regression_multivariate.py --models drforest 'copula_*'   # only these MODELS keys
 
 The default output directory is ``./output_multivariate_d{d}_n{sample_size}/`` so
 different d / sample-size sweeps never overwrite each other.
@@ -29,6 +30,7 @@ project_root = Path(__file__).resolve().parent
 sys.path.insert(0, str(project_root))
 
 import argparse
+import fnmatch
 
 from scoringbench.multivariate import config as cfg
 
@@ -65,6 +67,12 @@ def parse_args():
     p.add_argument("--n_repeats_cv",  type=int, default=cfg.N_REPEATS_CV,
                    help="Number of repeated CV rounds (each uses a fresh resample)")
     p.add_argument(
+        "--models", nargs="+", default=None,
+        help="Keys of MODELS to run (default: all); shell-style wildcards such as "
+             "'copula_*' are allowed. Results of other models in --output_dir are "
+             "left untouched.",
+    )
+    p.add_argument(
         "--dataset_index", type=int, default=None,
         help="0-based index into DATASETS_CONFIG. If set, only that one dataset "
              "is benchmarked (for SLURM array jobs). If omitted, all datasets run.",
@@ -75,6 +83,16 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
     set_seed(args.seed)
+
+    if args.models is not None:
+        unknown = [m for m in args.models if not fnmatch.filter(MODELS, m)]
+        if unknown:
+            print(f"Error: unknown --models {unknown}; available: {sorted(MODELS)}")
+            sys.exit(1)
+        model_factories = {k: v for k, v in MODELS.items()
+                           if any(fnmatch.fnmatchcase(k, m) for m in args.models)}
+    else:
+        model_factories = MODELS
 
     source = get_source(args.source)
 
@@ -106,7 +124,7 @@ if __name__ == "__main__":
 
     run_benchmark(
         datasets_config=datasets_to_run,
-        model_factories=MODELS,
+        model_factories=model_factories,
         output_dir=output_dir,
         n_folds=n_folds,
         n_repeats_cv=args.n_repeats_cv,
