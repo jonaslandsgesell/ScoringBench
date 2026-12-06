@@ -104,6 +104,20 @@ def conditional_uniform_draws(vc, S: list[int], k: int, u_S: np.ndarray, m: int,
                               rng: np.random.Generator, num_threads: int = 1):
     """Draws of ``U_k | U_S = u_S`` from the vine ``vc``.
 
+    See :func:`_conditional_draws_logw`; the weights are returned on a linear
+    scale, normalised so that each row's largest weight is 1.
+    """
+    draws, logw, weighted = _conditional_draws_logw(vc, S, k, u_S, m, rng, num_threads)
+    return draws, np.exp(logw - logw.max(axis=1, keepdims=True)), weighted
+
+
+def _conditional_draws_logw(vc, S: list[int], k: int, u_S: np.ndarray, m: int,
+                            rng: np.random.Generator, num_threads: int = 1):
+    """Draws of ``U_k | U_S = u_S`` with *unnormalised log*-weights.
+
+    Log-weights of separate calls share one scale (the conditional density of
+    the clamped variables), so batches can be pooled.
+
     Parameters
     ----------
     vc : pyvinecopulib.Vinecop (not truncated)
@@ -113,8 +127,9 @@ def conditional_uniform_draws(vc, S: list[int], k: int, u_S: np.ndarray, m: int,
 
     Returns
     -------
-    draws : ``(n, m)`` uniforms, weights : ``(n, m)`` (unnormalised, ≥ 0),
-    weighted : bool — whether likelihood weighting was needed.
+    draws : ``(n, m)`` uniforms, logw : ``(n, m)`` unnormalised log-weights
+    (zeros on the exact path), weighted : bool — whether likelihood weighting
+    was needed.
     """
     S = [int(s) for s in S]
     k = int(k)
@@ -128,7 +143,7 @@ def conditional_uniform_draws(vc, S: list[int], k: int, u_S: np.ndarray, m: int,
         out = np.asarray(vc.sample_conditional(
             u_cond, conditioning_set=[s + 1 for s in S],
             num_threads=num_threads, seeds=[seed]))
-        return out[:, k].reshape(n, m), np.ones((n, m)), False
+        return out[:, k].reshape(n, m), np.zeros((n, m)), False
 
     A = _greedy_admissible_subset(vc, S)
     vc2 = _copy_vine(vc)
@@ -166,12 +181,76 @@ def conditional_uniform_draws(vc, S: list[int], k: int, u_S: np.ndarray, m: int,
         todo.discard(var)
         if not todo:
             break
-    logw = logw.reshape(n, m)
-    w = np.exp(logw - logw.max(axis=1, keepdims=True))
-    return V[:, k].reshape(n, m), w, True
+    return V[:, k].reshape(n, m), logw.reshape(n, m), True
 
 
 def effective_sample_size(w: np.ndarray) -> np.ndarray:
     """Per-row Kish ESS ``1 / Σ ŵ²`` of ``(n, m)`` weights."""
     wn = w / w.sum(axis=1, keepdims=True)
     return 1.0 / (wn * wn).sum(axis=1)
+
+
+def _ess_from_logw(logw: np.ndarray) -> np.ndarray:
+    w = np.exp(logw - logw.max(axis=1, keepdims=True))
+    return w.sum(axis=1) ** 2 / (w * w).sum(axis=1)
+
+
+def conditional_crps_term(vc, S: list[int], k: int, u_S: np.ndarray, y: np.ndarray,
+                          quantile, m: int, rng: np.random.Generator, *,
+                          num_threads: int = 1, min_ess: float | None = None,
+                          batch: int = 500, max_draws: int = 40_000):
+    """cCRPS term ``CRPS(Y_k | U_S = u_S, y_k)`` per row, with adaptive top-up.
+
+    ``quantile(rows, U)`` maps ``(len(rows), M)`` uniforms of the given row
+    indices to target values (the marginal quantile function).  Rows on the
+    exact path are unbiased with ``m`` draws and are never topped up.  On the
+    likelihood-weighted path, rows whose effective sample size is below
+    ``min_ess`` get ``batch`` more draws at a time (pooled with the earlier
+    ones) until the ESS reaches ``min_ess`` or ``max_draws`` is hit.  This is
+    the importance-sampling analogue of the R-hat top-up of the joint draws:
+    the self-normalisation bias is ``O(1/ESS)``, so a floor on the ESS bounds it.
+
+    Returns ``(crps (n,), info)``; ``info`` has ``weighted``, ``topped_up``
+    (rows), ``cap_hits`` (rows still below ``min_ess`` at ``max_draws``),
+    ``max_draws_used`` and ``min_ess`` (smallest final ESS over rows).
+    """
+    y = np.asarray(y, dtype=np.float64)
+    n = len(y)
+    draws, logw, weighted = _conditional_draws_logw(vc, S, k, u_S, m, rng, num_threads)
+    info = {"weighted": weighted, "topped_up": 0, "cap_hits": 0, "max_draws_used": m,
+            "min_ess": float(m)}
+
+    def score(rows, D, L):
+        return weighted_fair_crps(quantile(rows, D), np.exp(L - L.max(axis=1, keepdims=True)), y[rows])
+
+    if not weighted:
+        return score(np.arange(n), draws, logw), info
+    ess = _ess_from_logw(logw)
+    crps = np.empty(n)
+    low = ess < min_ess if min_ess else np.zeros(n, dtype=bool)
+    ok = np.flatnonzero(~low)
+    if ok.size:
+        crps[ok] = score(ok, draws[ok], logw[ok])
+    active = np.flatnonzero(low)
+    info["topped_up"] = int(active.size)
+    D, L, used = draws[active], logw[active], m
+    final_ess = list(ess[ok])
+    while active.size:
+        if used + batch > max_draws:
+            break
+        d2, l2, _ = _conditional_draws_logw(vc, S, k, u_S[active], batch, rng, num_threads)
+        D, L, used = np.hstack([D, d2]), np.hstack([L, l2]), used + batch
+        e = _ess_from_logw(L)
+        done = e >= min_ess
+        if done.any():
+            rows = active[done]
+            crps[rows] = score(rows, D[done], L[done])
+            final_ess += list(e[done])
+            active, D, L = active[~done], D[~done], L[~done]
+    if active.size:                                   # cap reached without the ESS target
+        crps[active] = score(active, D, L)
+        final_ess += list(_ess_from_logw(L))
+        info["cap_hits"] = int(active.size)
+    info["max_draws_used"] = int(used)
+    info["min_ess"] = float(np.min(final_ess))
+    return crps, info

@@ -53,6 +53,10 @@ from ..convergence import (
 from ..prediction import MultivariateSamplePrediction
 from .base import MultivariateWrapper, as_2d_features, as_2d_targets
 
+# Upper bound on (rows x levels) interpolated in one device call by the copula
+# cCRPS, so ESS top-ups with many draws stay within GPU memory.
+_CCRPS_INTERP_CELLS = 4_000_000
+
 # A sampler factory: called with no args, returns a fresh per-dim sampler that
 # implements .fit(X, y), .sample(X, n, rng) -> (n_test, n), and (for the copula
 # mode) .cdf(X, y) / .quantile(X, u).
@@ -302,7 +306,7 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
     def __init__(self, sampler_factory, n_draws=int(N_DRAWS), seed=int(SEED),
                  pit_jitter: float = 1e-4, num_threads: int = 1,
                  n_pit_folds: int = 5, n_orders: int = 3,
-                 ccrps_draws: int | None = None):
+                 ccrps_draws: int | None = None, ccrps_min_ess: float = 100.0):
         super().__init__(sampler_factory, n_draws=n_draws, seed=seed)
         self._pit_jitter = float(pit_jitter)
         self._num_threads = int(num_threads)
@@ -310,6 +314,9 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
         # cCRPS is scored along the same seeded orders as the chained wrapper.
         self._n_orders = max(1, int(n_orders))
         self._ccrps_draws = int(ccrps_draws) if ccrps_draws else int(n_draws)
+        # ESS floor of the adaptive top-up on likelihood-weighted cCRPS terms
+        # (active when config.CONV_ENABLED, like the R-hat top-up of the draws).
+        self._ccrps_min_ess = float(ccrps_min_ess)
         self._copula = None
         #: Per-order diagnostics of the last ``conditional_crps`` call.
         self.ccrps_diagnostics_: dict | None = None
@@ -479,17 +486,23 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
         ``O(δ²)`` finite-difference error in the weights.  It is validated
         against closed-form Gaussian-copula and rotated-Clayton conditionals in
         ``tests/multivariate/test_copula_ccrps.py``, including all orders at d=3
-        and d=4 that have no closed form.  Per-order weight diagnostics (minimum
-        median effective sample size) are stored in ``ccrps_diagnostics_``.  See
+        and d=4 that have no closed form.
+
+        **Adaptive top-up.**  When the conditioning values are very unlikely
+        under the fitted copula, the likelihood weights can degenerate onto a
+        few draws, and the self-normalisation bias (``O(1/ESS)``) is then no
+        longer small.  As the importance-sampling analogue of the R-hat top-up
+        of the joint draws (and under the same ``config.CONV_ENABLED`` switch),
+        rows whose effective sample size is below ``ccrps_min_ess`` get
+        ``DEFAULT_BATCH_SIZE`` more draws at a time until the ESS reaches it or
+        ``DEFAULT_MAX_SAMPLES`` draws are used; rows still below it are logged
+        as cap hits.  Exact (unweighted) positions are never topped up.
+        Per-order diagnostics (rows topped up, cap hits, largest draw count,
+        smallest ESS) are stored in ``ccrps_diagnostics_``.  See
         :mod:`.copula_ccrps` for the estimator.
         """
         from .base_sampler import crps_piecewise_linear
-        from .copula_ccrps import (
-            PIT_CLIP,
-            conditional_uniform_draws,
-            effective_sample_size,
-            weighted_fair_crps,
-        )
+        from .copula_ccrps import PIT_CLIP, conditional_crps_term
 
         if not self._samplers:
             raise RuntimeError("conditional_crps requires a fitted copula wrapper.")
@@ -509,19 +522,45 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
         U_obs = np.clip(U_obs, PIT_CLIP, 1 - PIT_CLIP)
         marginal_crps: list[np.ndarray | None] = [None] * self._d   # cached per target
 
+        # One model forward pass per target: the per-row CDF nodes are built
+        # once for all test rows and reused by every chain order and every
+        # ESS top-up round (which only needs a subset of rows).  Re-running the
+        # model on row subsets is wasteful and, on GPU, unsafe.
+        nodes_by_target: dict[int, object] = {}
+
+        def node_cache(k):
+            if k not in nodes_by_target:
+                nodes_by_target[k] = self._samplers[k]._node_tensors(X)
+            return nodes_by_target[k]
+
+        def quantile(k, rows, U):
+            nodes = node_cache(k)
+            sampler = self._samplers[k]
+            idx = torch.as_tensor(np.asarray(rows), dtype=torch.long, device=nodes.cdf.device)
+            cdf, edges = nodes.cdf.index_select(0, idx), nodes.edges.index_select(0, idx)
+            U = np.asarray(U, dtype=np.float64)
+            out = np.empty(U.shape, dtype=np.float64)
+            step = max(1, _CCRPS_INTERP_CELLS // max(1, U.shape[0]))   # bound device memory
+            for c0 in range(0, U.shape[1], step):
+                u_t = torch.as_tensor(U[:, c0:c0 + step], dtype=cdf.dtype, device=cdf.device)
+                out[:, c0:c0 + step] = sampler._interp_rows(cdf, edges, u_t).detach().cpu().numpy()
+            return out
+
         rng = np.random.default_rng(self._seed + 303)
+        min_ess = self._ccrps_min_ess if getattr(_config, "CONV_ENABLED", False) else None
         orders = chain_orders(self._d, self._n_orders, self._seed)
         per_order = np.zeros(len(orders), dtype=np.float64)
         diagnostics = []
         for order_index, order in enumerate(orders):
             order = [int(o) for o in order]
             ccrps = np.zeros(n_test, dtype=np.float64)
-            min_median_ess, n_weighted = float(m), 0
+            stats = {"weighted_positions": 0, "topped_up": 0, "cap_hits": 0,
+                     "max_draws_used": m, "min_ess": float(m)}
             for position, k in enumerate(order):
                 if position == 0 or self._copula is None:
                     # No conditioning (first coordinate, or d == 1): marginal CRPS.
                     if marginal_crps[k] is None:
-                        nodes = self._samplers[k]._node_tensors(X)
+                        nodes = node_cache(k)
                         y_t = torch.as_tensor(Y[:, k], dtype=nodes.edges.dtype,
                                               device=nodes.edges.device)
                         marginal_crps[k] = crps_piecewise_linear(
@@ -529,19 +568,30 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
                     ccrps += marginal_crps[k]
                     continue
                 S = order[:position]
-                Uk, w, weighted = conditional_uniform_draws(
-                    self._copula, S, k, U_obs[:, S], m, rng,
-                    num_threads=self._num_threads)
-                Yk = self._samplers[k].quantile_batch(X, Uk)
-                ccrps += weighted_fair_crps(Yk, w, Y[:, k])
-                if weighted:
-                    n_weighted += 1
-                    min_median_ess = min(min_median_ess,
-                                         float(np.median(effective_sample_size(w))))
+                term, info = conditional_crps_term(
+                    self._copula, S, k, U_obs[:, S], Y[:, k],
+                    lambda rows, U, k=k: quantile(k, rows, U),
+                    m, rng, num_threads=self._num_threads, min_ess=min_ess,
+                    batch=DEFAULT_BATCH_SIZE, max_draws=DEFAULT_MAX_SAMPLES)
+                ccrps += term
+                if info["weighted"]:
+                    stats["weighted_positions"] += 1
+                    stats["topped_up"] += info["topped_up"]
+                    stats["cap_hits"] += info["cap_hits"]
+                    stats["max_draws_used"] = max(stats["max_draws_used"], info["max_draws_used"])
+                    stats["min_ess"] = min(stats["min_ess"], info["min_ess"])
             per_order[order_index] = float(ccrps.mean())
-            diagnostics.append({"order": order, "weighted_positions": n_weighted,
-                                "min_median_ess": min_median_ess})
-        self.ccrps_diagnostics_ = {"draws": m, "orders": diagnostics}
+            diagnostics.append({"order": order, **stats})
+        self.ccrps_diagnostics_ = {"draws": m, "min_ess_target": min_ess, "orders": diagnostics}
+        topped = sum(o["topped_up"] for o in diagnostics)
+        caps = sum(o["cap_hits"] for o in diagnostics)
+        if topped:
+            print(f"    [copula cCRPS] ESS top-up: {topped} row-terms topped up "
+                  f"(max {max(o['max_draws_used'] for o in diagnostics)} draws), "
+                  f"{caps} still below ESS {min_ess:g} at the cap", flush=True)
+        if caps:
+            log_sample_cap_hit(model=f"{type(self).__name__}.conditional_crps (ESS < {min_ess:g} on {caps} row-terms)",
+                               n_samples=DEFAULT_MAX_SAMPLES, rhat_max=None)
         return float(per_order.mean())
 
 

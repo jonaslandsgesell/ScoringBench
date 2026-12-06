@@ -19,13 +19,11 @@ Each case must agree within 4 Monte-Carlo standard errors plus a small allowance
 (self-normalisation bias, grid error of the reference), and the per-case z-scores
 must look like N(0, 1) noise overall.
 
-Known limitation (``test_conflicting_conditioning_is_flagged_and_consistent``):
-when the conditioning values are very unlikely under the fitted copula (a pair
-with correlation 0.9 in opposite tails) and the ordering needs likelihood
-weighting, the weights degenerate.  The estimate is then still consistent, but at
-m = 600 it is biased low (by about 10-35% in that test).  The effective sample
-size exposes this, so the test checks that the ESS diagnostic flags it and that
-the error shrinks as m grows.
+Conflicting conditioning values (``test_conflicting_conditioning_needs_and_gets_ess_top_up``):
+when the conditioning values are very unlikely under the copula (a pair with
+correlation 0.9 in opposite tails) and the ordering needs likelihood weighting,
+the weights degenerate and a fixed m = 600 is biased low.  The test checks that
+this happens without top-up and that the wrapper's adaptive ESS top-up removes it.
 """
 
 from __future__ import annotations
@@ -42,6 +40,7 @@ from scipy.special import ndtr, ndtri  # noqa: E402
 
 from scoringbench.multivariate.wrappers.copula_ccrps import (  # noqa: E402
     PIT_CLIP,
+    conditional_crps_term,
     conditional_uniform_draws,
     effective_sample_size,
     is_admissible,
@@ -269,22 +268,31 @@ def test_extreme_plausible_conditioning(t_model):
     assert abs(zs) < 4.0, f"extreme same-tail conditioning off by {zs:.1f} SE"
 
 
-def test_conflicting_conditioning_is_flagged_and_consistent(t_model):
-    """Pair with |corr| ~ 0.9 in opposite tails (very unlikely under the copula).
+def test_conflicting_conditioning_needs_and_gets_ess_top_up(t_model):
+    """Pair with |corr| ~ 0.9 in opposite 10% tails (very unlikely under the copula).
 
-    Likelihood weighting degenerates here: the ESS diagnostic must expose it, and
-    the error must shrink as the number of draws grows (consistency).
+    With a fixed m = 600 the likelihood weights degenerate (ESS of a few draws)
+    and the estimate is biased low.  The adaptive top-up used by the wrapper
+    (ESS floor 100, batches of 500, cap 40 000) must remove that bias.  (ESS
+    grows linearly in the number of draws, here at ~0.6% efficiency, so the
+    floor is reached well below the cap; in more extreme conflicts the cap is
+    hit and logged, with ~0.5% bias left at 40 000 draws.)
     """
+    from scoringbench.multivariate.convergence import DEFAULT_BATCH_SIZE, DEFAULT_MAX_SAMPLES
+
     R, vc, qfs = t_model
     S, k, a, b = _hard_weighted_case(R, vc)
-    U_S = _tail_rows(R, S, a, b, 0.02, 0.98, n=40)
+    U_S = _tail_rows(R, S, a, b, 0.1, 0.9, n=40)
     y = t_sample_y(R, S, k, U_S, qfs[k], np.random.default_rng(5))
     truth = t_truth(R, S, k, U_S, y, qfs[k])
-    rel_err = {}
-    for m in (600, 9600):
-        est, w, _ = estimate(vc, S, k, U_S, y, qfs[k], m, seed=1)
-        rel_err[m] = abs(est.mean() - truth.mean()) / truth.mean()
-        if m == 600:
-            assert np.median(effective_sample_size(w)) < 20, "ESS diagnostic should flag degenerate weights"
-    assert rel_err[9600] < rel_err[600] / 3, f"error not shrinking with m: {rel_err}"
-    assert rel_err[9600] < 0.05
+
+    est, w, weighted = estimate(vc, S, k, U_S, y, qfs[k], M_DRAWS, seed=1)
+    assert weighted and np.median(effective_sample_size(w)) < 20, "case should degenerate without top-up"
+    assert (est.mean() - truth.mean()) / truth.mean() < -0.05, "fixed-m estimate expected to be biased low"
+
+    est, info = conditional_crps_term(vc, S, k, U_S, y, lambda rows, U: qfs[k](U), M_DRAWS,
+                                      np.random.default_rng(1), min_ess=100.0,
+                                      batch=DEFAULT_BATCH_SIZE, max_draws=DEFAULT_MAX_SAMPLES)
+    assert info["topped_up"] == len(y) and info["cap_hits"] == 0, info
+    zs, _ = z_scores(est, truth, allowance=1e-2)
+    assert abs(zs) < 4.0, f"topped-up estimate off by {zs:.1f} SE beyond 1% (info {info})"
