@@ -15,6 +15,13 @@ samplers, one **native** multivariate sampler models the whole `d`-dim target
 block directly (single registry entry, no composition variants):
 
 - **`forest_diffusion`** — Forest-Diffusion / Forest-Flow joint diffusion.
+- **`sls_tabicl`** — a sampler induced by Super-Level-Set regression (Braun,
+  Jordan & Bach 2026, arXiv:2605.06210; re-implemented, flow-based Mahalanobis
+  frontier, `K = 1`, `τ = 0.9`). SLS learns one minimum-volume region; to turn
+  it into a law we assume its level sets are density super-level sets (layer
+  cake): the score `log G | x` is learned by TabICL on a held-out split and
+  draws are uniform on each level-set shell (an exact ellipsoid in the
+  volume-preserving flow's latent space, mapped back through the flow).
 
 ### Conditional CRPS (cCRPS) — chained, independent and copula models
 
@@ -63,7 +70,7 @@ identity plus `CHAINED_N_ORDERS - 1` permutations):
   `tests/multivariate/test_copula_ccrps.py`.
 
 It is **not** implemented for the native joint samplers (`forest_diffusion`,
-`drforest`), which expose no conditional law given observed targets. The
+`drforest`, `sls_tabicl`), which expose no conditional law given observed targets. The
 leaderboard ranks `conditional_crps` over `chained` + `independent` + `copula`;
 the other models simply omit the column.
 
