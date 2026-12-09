@@ -97,5 +97,14 @@
       "huggingface": null,
       "github": "https://github.com/silaskoemen/drforest"
     }
+  },
+  {
+    "model_name": "sls_tabicl",
+    "organization": "Inria / UC Berkeley",
+    "links": {
+      "paper": "https://arxiv.org/abs/2605.06210",
+      "huggingface": null,
+      "github": "https://github.com/ElSacho/super_level_sets_regression"
+    }
   }
 ]

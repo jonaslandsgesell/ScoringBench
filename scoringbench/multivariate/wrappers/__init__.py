@@ -26,6 +26,7 @@ from .causilo_sampler import CausiloSampler
 from .drforest_sampler import DRForestMultiOutputWrapper
 from .forest_diffusion_sampler import ForestDiffusionMultiOutputWrapper
 from .sample_based import SampleBasedWrapper
+from .sls_sampler import SLSMultiOutputWrapper
 from .tabicl_sampler import TabICLSampler
 from .tabpfn_sampler import TabPFNSampler
 
@@ -43,6 +44,7 @@ __all__ = [
     "ChainedMultiOutputWrapper",
     "ForestDiffusionMultiOutputWrapper",
     "DRForestMultiOutputWrapper",
+    "SLSMultiOutputWrapper",
     "as_2d_features",
     "as_2d_targets",
 ]

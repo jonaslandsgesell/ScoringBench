@@ -28,6 +28,10 @@ Direct multivariate models
   MMD-split forest on the joint target block and draws via the per-row leaf
   weights (weighted bootstrap of the training targets).  Also a single
   ``drforest`` entry, no composition variants.
+* **sls_tabicl** — :class:`SLSMultiOutputWrapper`: a *native* multivariate
+  sampler induced by Super-Level-Set regression (Braun, Jordan & Bach 2026):
+  a volume-minimising flow-based Mahalanobis frontier, sampled uniformly on its
+  level-set shells with the shell law learned by TabICL.
 
 Base samplers
 -------------
@@ -52,6 +56,7 @@ from .wrappers import (
     DRForestMultiOutputWrapper,
     ForestDiffusionMultiOutputWrapper,
     IndependentMultiOutputWrapper,
+    SLSMultiOutputWrapper,
     TabICLSampler,
     TabPFNSampler,
 )
@@ -152,6 +157,19 @@ def _drforest() -> DRForestMultiOutputWrapper:
     )
 
 
+def _sls_tabicl() -> SLSMultiOutputWrapper:
+    # Native multivariate sampler induced by Super-Level-Set regression
+    # (flow-based Mahalanobis frontier, tau = 0.9): uniform on each level-set
+    # shell, with the shell law (score log G | x) learned by TabICL on a
+    # held-out split. Single direct entry, no composition variants.
+    return SLSMultiOutputWrapper(
+        tau=0.9,
+        score_sampler_factory=_tabicl_sampler,
+        n_draws=int(cfg.N_DRAWS),
+        random_state=int(cfg.SEED),
+    )
+
+
 #: Comment out entries you do not want to run locally.
 MODELS: dict[str, Callable[[], object]] = {}
 for _base_name, _base_factory in BASE_SAMPLERS.items():
@@ -162,3 +180,4 @@ for _base_name, _base_factory in BASE_SAMPLERS.items():
 # Direct multivariate samplers (no composition strategy applied).
 MODELS["forest_diffusion"] = _forest_diffusion
 MODELS["drforest"] = _drforest
+MODELS["sls_tabicl"] = _sls_tabicl
