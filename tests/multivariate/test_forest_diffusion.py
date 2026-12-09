@@ -24,10 +24,27 @@ import pytest
 
 from scoringbench.multivariate.wrappers import ForestDiffusionMultiOutputWrapper
 
-pytest.importorskip("ForestDiffusion")
+try:  # importorskip only catches ImportError; xgboost raises XGBoostError without libomp
+    import ForestDiffusion  # noqa: F401
+except Exception as exc:  # pragma: no cover - environment dependent
+    pytest.skip(f"ForestDiffusion unavailable: {exc!s:.80}", allow_module_level=True)
 
 SEED = 0
 N_DRAWS = 120  # light MC budget; the linear signal is huge, so this suffices.
+
+
+@pytest.fixture(autouse=True)
+def _disable_adaptive_topup(monkeypatch):
+    """Isolate the sampler contract from the adaptive R̂ top-up.
+
+    With ``config.CONV_ENABLED`` the sample-based base may draw *beyond*
+    ``N_DRAWS`` until the multivariate R̂ converges — that machinery has its own
+    tests (``test_convergence.py``).  Pinning it off here lets these tests assert
+    the wrapper emits exactly the requested ``m`` draws.
+    """
+    from scoringbench.multivariate import config as _cfg
+
+    monkeypatch.setattr(_cfg, "CONV_ENABLED", False)
 
 
 def _fast_model(n_draws: int = N_DRAWS) -> ForestDiffusionMultiOutputWrapper:
