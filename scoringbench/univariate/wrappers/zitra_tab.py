@@ -35,6 +35,47 @@ def _coerce_datetime_columns(X):
     return X
 
 
+def _is_zitra_date_string(s: pd.Series) -> bool:
+    """Mirror Zitra's string-date detection (``zitra_tab_preprocess._fit_schema_and_encoders``)."""
+    s_str = s.dropna().astype(str).str.strip()
+    if len(s_str) == 0:
+        return False
+    avg_len = float(s_str.str.len().mean())
+    if not (s_str.nunique() >= 10 and 6.0 <= avg_len <= 32.0):
+        return False
+    samp = s_str.iloc[: min(256, len(s_str))]
+    if float(samp.str.contains(r"[-/:]", regex=True).mean()) < 0.80:
+        return False
+    if float(pd.to_numeric(samp, errors="coerce").notna().mean()) >= 0.25:
+        return False
+    try:
+        parsed = pd.to_datetime(samp, errors="coerce", format="mixed")
+    except Exception:
+        return False
+    return float(parsed.notna().mean()) >= 0.85
+
+
+def _decategorize_date_strings(X):
+    """Hand categorical date-string columns to Zitra as plain strings.
+
+    Zitra parses such columns itself, but on a pandas Categorical
+    ``pd.to_datetime`` returns a Categorical of datetimes whose
+    ``astype("int64")`` raises (e.g. the ``date`` column of PRODUCTIVITY).
+    """
+    if not isinstance(X, pd.DataFrame):
+        return X
+    cols = [
+        c for c in X.columns
+        if isinstance(X[c].dtype, pd.CategoricalDtype) and _is_zitra_date_string(X[c])
+    ]
+    if not cols:
+        return X
+    X = X.copy()
+    for c in cols:
+        X[c] = X[c].astype(object)
+    return X
+
+
 def _load_zitra_tab_class(repo_id: str, revision: str | None = None):
     """Download (or reuse cached) ``tomcupr/Zitra-Tab-3.5`` snapshot and import ``ZitraTab``."""
     from huggingface_hub import snapshot_download
@@ -93,7 +134,7 @@ class ZitraTabWrapper(ProbabilisticWrapper):
             X = X.iloc[valid] if hasattr(X, "iloc") else np.asarray(X)[valid]
             y_arr = y_arr[valid]
         self._set_train_range(y_arr)
-        X_clean = _coerce_datetime_columns(X)
+        X_clean = _decategorize_date_strings(_coerce_datetime_columns(X))
 
         ZitraTab, snap_dir = _load_zitra_tab_class(self.repo_id, self.revision)
         self._model = ZitraTab.from_pretrained(
@@ -116,7 +157,7 @@ class ZitraTabWrapper(ProbabilisticWrapper):
         x_id = id(X)
         if self._last_quantiles is not None and self._last_x_id == x_id:
             return self._last_quantiles
-        X_clean = _coerce_datetime_columns(X)
+        X_clean = _decategorize_date_strings(_coerce_datetime_columns(X))
         q = np.asarray(self._model.predict_quantiles(X_clean), dtype=np.float64)
         self._last_quantiles = q
         self._last_x_id = x_id
