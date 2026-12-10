@@ -68,6 +68,8 @@ from typing import Callable, Literal
 import numpy as np
 from scipy.linalg import eigh
 
+from .config import SEED
+
 # Default ridge added to S when it is singular / ill-conditioned.  Kept tiny so
 # it never materially shifts a well-conditioned S.
 _DEFAULT_RIDGE = 1e-8
@@ -349,7 +351,7 @@ def assess_sample_prediction(
             f"reduce n_groups or increase the number of draws"
         )
 
-    generator = np.random.default_rng(rng)
+    generator = np.random.default_rng(SEED if rng is None else rng)
 
     idx = np.arange(n_test)
     if max_instances is not None and n_test > max_instances:
