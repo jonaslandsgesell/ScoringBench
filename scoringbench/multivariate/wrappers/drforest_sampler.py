@@ -117,15 +117,17 @@ class DRForestMultiOutputWrapper(SampleBasedWrapper):
         # batches) use a *distinct* RNG stream rather than repeating a block.
         # Reset per ``predict_ensemble`` call.
         self._draw_offset: int = 0
+        # Set by ``fit`` when the float64 features break the forest's split check.
+        self._float32_X: bool = False
 
-    @staticmethod
-    def _sanitize_X(X) -> np.ndarray:
-        X = np.asarray(X, dtype=np.float64)
-        return np.nan_to_num(X, nan=0.0, posinf=1e7, neginf=-1e7)
+    def _sanitize_X(self, X) -> np.ndarray:
+        X = np.nan_to_num(np.asarray(X, dtype=np.float64), nan=0.0, posinf=1e7, neginf=-1e7)
+        if self._float32_X:
+            X = X.astype(np.float32).astype(np.float64)
+        return X
 
     def fit(self, X, Y) -> "DRForestMultiOutputWrapper":
-        from drforest import DistributionalRandomForest
-
+        self._float32_X = False
         X = self._sanitize_X(as_2d_features(X))
         Y = as_2d_targets(Y)
 
@@ -138,7 +140,23 @@ class DRForestMultiOutputWrapper(SampleBasedWrapper):
         self._d = Y.shape[1]
         self._Y_train = np.ascontiguousarray(Y, dtype=np.float64)
 
-        self._model = DistributionalRandomForest(
+        try:
+            self._model = self._make_forest().fit(X, self._Y_train)
+        except ValueError as exc:
+            # On some datasets (e.g. moleculenet_qm8_rdkit) the drforest core
+            # returns splits that fail the package's own float64 split check.
+            # Refitting on float32-rounded features avoids this.
+            if not str(exc).startswith("criterion "):
+                raise
+            self._float32_X = True
+            X = X.astype(np.float32).astype(np.float64)
+            self._model = self._make_forest().fit(X, self._Y_train)
+        return self
+
+    def _make_forest(self):
+        from drforest import DistributionalRandomForest
+
+        return DistributionalRandomForest(
             criterion=self.criterion,
             n_estimators=self.n_estimators,
             subsample=self.subsample,
@@ -148,8 +166,6 @@ class DRForestMultiOutputWrapper(SampleBasedWrapper):
             colsample=self.colsample,
             random_state=self.random_state,
         )
-        self._model.fit(X, self._Y_train)
-        return self
 
     def _draw_samples(self, X, n_samples: int) -> np.ndarray:
         if self._model is None or self._Y_train is None:

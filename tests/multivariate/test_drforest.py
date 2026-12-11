@@ -165,3 +165,26 @@ def test_registered_as_single_direct_model():
     for prefix in ("independent", "copula", "chained"):
         assert f"{prefix}_drforest" not in MODELS
     assert isinstance(MODELS["drforest"](), DRForestMultiOutputWrapper)
+
+
+def test_refits_on_float32_features_after_split_check_error(monkeypatch):
+    """A drforest split-check error triggers one refit on float32-rounded X."""
+    real_make = DRForestMultiOutputWrapper._make_forest
+
+    class _Float32Only:
+        def __init__(self, forest):
+            self._forest = forest
+
+        def fit(self, X, Y):
+            if not np.array_equal(X, X.astype(np.float32).astype(np.float64)):
+                raise ValueError("criterion split violates min_child=5: split-sample children are (6, 4)")
+            return self._forest.fit(X, Y)
+
+    monkeypatch.setattr(DRForestMultiOutputWrapper, "_make_forest",
+                        lambda self: _Float32Only(real_make(self)))
+    rng = np.random.default_rng(SEED)
+    X = 1.0 + rng.normal(size=(200, 3)) * 1e-3
+    Y = np.c_[X[:, 0], rng.normal(size=200)]
+    model = DRForestMultiOutputWrapper(n_estimators=10, n_draws=20, sample_chunk=20).fit(X, Y)
+    assert model._float32_X
+    assert np.isfinite(model.predict_ensemble(X[:5]).samples).all()
