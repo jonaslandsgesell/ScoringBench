@@ -90,6 +90,9 @@ SYNTHETIC_DATA_SUBDIR = "datasets/synthetic"
 EXCLUDED_DATASETS: set[str] = {
     "mulan_scm1d_d5",
     "mulan_scm1d_d10",
+    "aflow_agl_debye_thermal_conductivity_d2",
+    "wonji_biomass_boiler_mimo_d2",
+    "wonji_biomass_boiler_mimo_d3",
 }
 
 

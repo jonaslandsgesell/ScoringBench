@@ -37,7 +37,6 @@ import warnings
 from typing import Callable
 
 import numpy as np
-import torch
 
 from .. import config as _config
 from ..config import N_DRAWS, SEED
@@ -53,10 +52,6 @@ from ..convergence import (
 from ..prediction import MultivariateSamplePrediction
 from .base import MultivariateWrapper, as_2d_features, as_2d_targets
 
-# Upper bound on (rows x levels) interpolated in one device call by the copula
-# cCRPS, so ESS top-ups with many draws stay within GPU memory.
-_CCRPS_INTERP_CELLS = 4_000_000
-
 # A sampler factory: called with no args, returns a fresh per-dim sampler that
 # implements .fit(X, y), .sample(X, n, rng) -> (n_test, n), and (for the copula
 # mode) .cdf(X, y) / .quantile(X, u).
@@ -65,12 +60,9 @@ SamplerFactory = Callable[[], object]
 
 def chain_orders(d: int, n_orders: int, seed: int,
                  order: list[int] | None = None) -> list[np.ndarray]:
-    """Seeded chain permutations used for cCRPS (identity first).
+    """Seeded chain permutations of the chained wrapper (identity first).
 
-    Shared by the chained wrapper (which fits one chain per order) and the
-    copula wrapper (which scores its single joint along the *same* orders), so
-    their ``conditional_crps`` values use identical factorizations.  ``order``
-    pins a single explicit permutation.
+    ``order`` pins a single explicit permutation.
     """
     if order is not None:
         return [np.asarray(order, dtype=int)]
@@ -305,21 +297,12 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
 
     def __init__(self, sampler_factory, n_draws=int(N_DRAWS), seed=int(SEED),
                  pit_jitter: float = 1e-4, num_threads: int = 1,
-                 n_pit_folds: int = 5, n_orders: int = 3,
-                 ccrps_draws: int | None = None, ccrps_min_ess: float = 100.0):
+                 n_pit_folds: int = 5):
         super().__init__(sampler_factory, n_draws=n_draws, seed=seed)
         self._pit_jitter = float(pit_jitter)
         self._num_threads = int(num_threads)
         self._n_pit_folds = int(n_pit_folds)
-        # cCRPS is scored along the same seeded orders as the chained wrapper.
-        self._n_orders = max(1, int(n_orders))
-        self._ccrps_draws = int(ccrps_draws) if ccrps_draws else int(n_draws)
-        # ESS floor of the adaptive top-up on likelihood-weighted cCRPS terms
-        # (active when config.CONV_ENABLED, like the R-hat top-up of the draws).
-        self._ccrps_min_ess = float(ccrps_min_ess)
         self._copula = None
-        #: Per-order diagnostics of the last ``conditional_crps`` call.
-        self.ccrps_diagnostics_: dict | None = None
 
     def _oof_pits(self, X, Y):
         """Out-of-fold PIT pseudo-observations ``U`` of shape ``(n, d)``.
@@ -417,182 +400,6 @@ class CopulaMultiOutputWrapper(_ComposedMultiOutputWrapper):
             U_k = U[:, k].reshape(n_test, m)            # (n_test, m) levels
             out[:, :, k] = self._samplers[k].quantile_batch(X, U_k)
         return out
-
-    def conditional_crps(self, X, Y) -> float:
-        """Sample-based conditional CRPS (cCRPS) of the copula joint.
-
-        Same definition and orders as :meth:`ChainedMultiOutputWrapper.conditional_crps`
-        (``Σ_t CRPS(P̂(y_{π(t)} | y_{π(<t)}, x), y_{π(t)})``, teacher-forced on the
-        observed earlier targets, averaged over the seeded orders of
-        :func:`chain_orders`).  For the copula model the sequential conditional is
-
-            Y_k | (Y_S = y_S, x) = F_k^{-1}( U_k | U_S = u_S ),  u_S = F_S(y_S | x),
-
-        so each term is the fair CRPS of draws of ``U_k`` from the fitted vine's
-        conditional ``C_{k|S}(· | u_S)`` mapped through the conditional marginal
-        quantile ``F_k^{-1}``.  The first chain coordinate uses the closed-form
-        marginal CRPS.  Lower is better.
-
-        Why this is sampled rather than computed from h-functions
-        ---------------------------------------------------------
-        A vine provides h-functions (Rosenblatt steps) only along its own
-        sampling sequence ``σ``: the conditional CDF of each variable given the
-        variables drawn *before it in σ*.  A chain order ``π`` that does not
-        follow ``σ`` needs ``C_{k|S}`` for sets that are not a prefix of ``σ``.
-        Then other variables ``W`` sit between ``S`` and ``k`` in the vine and
-        must be integrated out:
-
-            C_{k|S}(v | u_S) = ∫ C_{k|S,W}(v | u_S, u_W) · c(u_W | u_S) du_W.
-
-        That integral has no closed form.  Any R-vine on ``d`` variables admits a
-        closed-form ``C_{k|S}`` for every prefix of only ``2^(d-1)`` of the
-        ``d!`` orders (4/6 at d=3, 8/24 at d=4).  Refitting a vine per order is
-        not an option: simplified vines are not closed under restructuring, so
-        that would score a different model.
-
-        The CRPS does not need ``C_{k|S}`` as a formula, only draws from it.
-        Drawing ``u_W`` and ``u_k`` jointly and keeping ``u_k`` marginalises
-        ``W`` by Monte Carlo.  Every step uses only h-functions along ``σ``,
-        which always exist:
-
-        * ``S`` is a sub-vine (a sampling-order tail): reorient the vine so ``S``
-          is drawn first, then draw the remaining variables forward by inverse
-          h-functions (``Vinecop.sample_conditional``).  The ``u_k`` column is an
-          exact draw from ``C_{k|S}``.  Equal weights.
-        * ``S`` is not a sub-vine: draw the largest sub-vine ``A ⊆ S`` first,
-          then walk ``σ``.  Free variables are drawn by inverse h-functions;
-          each ``s ∈ S \\ A`` is clamped to its observed ``u_s`` and multiplies
-          the importance weight by its conditional density along ``σ``.  The
-          proposal times the weight is the vine's own density factorisation
-          with the observed values plugged in, so the normalised weights
-          target ``p(u_k, u_W | u_S)`` exactly (likelihood weighting, Bayes).
-
-        Example: D-vine ``0 – 1 – 2`` (1 in the middle), order ``π = (0, 2, 1)``.
-
-        * Position 2 needs ``C(2 | 0) = ∫ C(2 | 0, 1) c(1 | 0) du_1``, which has
-          no closed form.  ``{0}`` is a sub-vine, so draw ``u_1 ~ c(1 | u_0)``,
-          then ``u_2 ~ C(2 | u_0, u_1)``, both by inverse h-functions.  Keeping
-          ``u_2`` gives exact draws from ``C(2 | 0)``; the integral over ``u_1``
-          is never written down.
-        * Position 3 needs ``U_1 | U_0 = u_0, U_2 = u_2``.  ``{0, 2}`` is not a
-          sub-vine, because the vine draws 1 before 2.  Draw ``u_1 ~ c(1 | u_0)``,
-          keep ``u_2`` fixed, and weight by ``c(u_2 | u_0, u_1)``.  By Bayes,
-          ``p(u_1 | u_0, u_2) ∝ c(u_1 | u_0) · c(u_2 | u_0, u_1)`` = proposal ×
-          weight.
-
-        The result is the cCRPS of the fitted copula model itself, for every
-        order and every ``d``, up to Monte-Carlo error: ``O(1/√m)`` noise, an
-        ``O(1/m)`` self-normalisation bias in the weighted case, and an
-        ``O(δ²)`` finite-difference error in the weights.  It is validated
-        against closed-form Gaussian-copula and rotated-Clayton conditionals in
-        ``tests/multivariate/test_copula_ccrps.py``, including all orders at d=3
-        and d=4 that have no closed form.
-
-        **Adaptive top-up.**  When the conditioning values are very unlikely
-        under the fitted copula, the likelihood weights can degenerate onto a
-        few draws, and the self-normalisation bias (``O(1/ESS)``) is then no
-        longer small.  As the importance-sampling analogue of the R-hat top-up
-        of the joint draws (and under the same ``config.CONV_ENABLED`` switch),
-        rows whose effective sample size is below ``ccrps_min_ess`` get
-        ``DEFAULT_BATCH_SIZE`` more draws at a time until the ESS reaches it or
-        ``DEFAULT_MAX_SAMPLES`` draws are used; rows still below it are logged
-        as cap hits.  Exact (unweighted) positions are never topped up.
-        Per-order diagnostics (rows topped up, cap hits, largest draw count,
-        smallest ESS) are stored in ``ccrps_diagnostics_``.  See
-        :mod:`.copula_ccrps` for the estimator.
-        """
-        from .base_sampler import crps_piecewise_linear
-        from .copula_ccrps import PIT_CLIP, conditional_crps_term
-
-        if not self._samplers:
-            raise RuntimeError("conditional_crps requires a fitted copula wrapper.")
-        X = as_2d_features(X)
-        Y = as_2d_targets(Y)
-        if Y.shape[1] != self._d:
-            raise ValueError(
-                f"Y has {Y.shape[1]} targets but the wrapper was fit on d={self._d}."
-            )
-        n_test, m = X.shape[0], int(self._ccrps_draws)
-
-        # Observed PITs u_k = F_k(y_k | x), clipped like the sampling path.
-        U_obs = np.column_stack([
-            np.asarray(self._samplers[k].cdf(X, Y[:, k]), dtype=np.float64)
-            for k in range(self._d)
-        ])
-        U_obs = np.clip(U_obs, PIT_CLIP, 1 - PIT_CLIP)
-        marginal_crps: list[np.ndarray | None] = [None] * self._d   # cached per target
-
-        # One model forward pass per target: the per-row CDF nodes are built
-        # once for all test rows and reused by every chain order and every
-        # ESS top-up round (which only needs a subset of rows).  Re-running the
-        # model on row subsets is wasteful and, on GPU, unsafe.
-        nodes_by_target: dict[int, object] = {}
-
-        def node_cache(k):
-            if k not in nodes_by_target:
-                nodes_by_target[k] = self._samplers[k]._node_tensors(X)
-            return nodes_by_target[k]
-
-        def quantile(k, rows, U):
-            nodes = node_cache(k)
-            sampler = self._samplers[k]
-            idx = torch.as_tensor(np.asarray(rows), dtype=torch.long, device=nodes.cdf.device)
-            cdf, edges = nodes.cdf.index_select(0, idx), nodes.edges.index_select(0, idx)
-            U = np.asarray(U, dtype=np.float64)
-            out = np.empty(U.shape, dtype=np.float64)
-            step = max(1, _CCRPS_INTERP_CELLS // max(1, U.shape[0]))   # bound device memory
-            for c0 in range(0, U.shape[1], step):
-                u_t = torch.as_tensor(U[:, c0:c0 + step], dtype=cdf.dtype, device=cdf.device)
-                out[:, c0:c0 + step] = sampler._interp_rows(cdf, edges, u_t).detach().cpu().numpy()
-            return out
-
-        rng = np.random.default_rng(self._seed + 303)
-        min_ess = self._ccrps_min_ess if getattr(_config, "CONV_ENABLED", False) else None
-        orders = chain_orders(self._d, self._n_orders, self._seed)
-        per_order = np.zeros(len(orders), dtype=np.float64)
-        diagnostics = []
-        for order_index, order in enumerate(orders):
-            order = [int(o) for o in order]
-            ccrps = np.zeros(n_test, dtype=np.float64)
-            stats = {"weighted_positions": 0, "topped_up": 0, "cap_hits": 0,
-                     "max_draws_used": m, "min_ess": float(m)}
-            for position, k in enumerate(order):
-                if position == 0 or self._copula is None:
-                    # No conditioning (first coordinate, or d == 1): marginal CRPS.
-                    if marginal_crps[k] is None:
-                        nodes = node_cache(k)
-                        y_t = torch.as_tensor(Y[:, k], dtype=nodes.edges.dtype,
-                                              device=nodes.edges.device)
-                        marginal_crps[k] = crps_piecewise_linear(
-                            nodes.edges, nodes.cdf, y_t).detach().cpu().numpy()
-                    ccrps += marginal_crps[k]
-                    continue
-                S = order[:position]
-                term, info = conditional_crps_term(
-                    self._copula, S, k, U_obs[:, S], Y[:, k],
-                    lambda rows, U, k=k: quantile(k, rows, U),
-                    m, rng, num_threads=self._num_threads, min_ess=min_ess,
-                    batch=DEFAULT_BATCH_SIZE, max_draws=DEFAULT_MAX_SAMPLES)
-                ccrps += term
-                if info["weighted"]:
-                    stats["weighted_positions"] += 1
-                    stats["topped_up"] += info["topped_up"]
-                    stats["cap_hits"] += info["cap_hits"]
-                    stats["max_draws_used"] = max(stats["max_draws_used"], info["max_draws_used"])
-                    stats["min_ess"] = min(stats["min_ess"], info["min_ess"])
-            per_order[order_index] = float(ccrps.mean())
-            diagnostics.append({"order": order, **stats})
-        self.ccrps_diagnostics_ = {"draws": m, "min_ess_target": min_ess, "orders": diagnostics}
-        topped = sum(o["topped_up"] for o in diagnostics)
-        caps = sum(o["cap_hits"] for o in diagnostics)
-        if topped:
-            print(f"    [copula cCRPS] ESS top-up: {topped} row-terms topped up "
-                  f"(max {max(o['max_draws_used'] for o in diagnostics)} draws), "
-                  f"{caps} still below ESS {min_ess:g} at the cap", flush=True)
-        if caps:
-            log_sample_cap_hit(model=f"{type(self).__name__}.conditional_crps (ESS < {min_ess:g} on {caps} row-terms)",
-                               n_samples=DEFAULT_MAX_SAMPLES, rhat_max=None)
-        return float(per_order.mean())
 
 
 # ---------------------------------------------------------------------------
@@ -731,9 +538,11 @@ class ChainedMultiOutputWrapper(_ComposedMultiOutputWrapper):
         scoring time, with the realised ``y``), cCRPS is a property of the fitted
         conditional chain, not of the emitted sample ensemble — so it lives here
         on the chained wrapper rather than in the sample-based ``metrics`` module,
-        and is reported **only** for chained models.  When the wrapper averages
-        over ``n_orders`` permutations, the cCRPS is averaged over the orders
-        (each order is an exact, equivalent factorization of the same joint).
+        and is reported **only** for chained models.  With ``n_orders`` chains,
+        each chain is scored as its own joint forecast along its own order, and
+        the scores are averaged.  This is the mean cCRPS of the single-chain
+        forecasts, not the cCRPS of their mixture, whose conditionals along one
+        order would need the other chains' conditionals along that order.
 
         Parameters
         ----------

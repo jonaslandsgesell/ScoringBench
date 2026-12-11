@@ -23,7 +23,7 @@ block directly (single registry entry, no composition variants):
   draws are uniform on each level-set shell (an exact ellipsoid in the
   volume-preserving flow's latent space, mapped back through the flow).
 
-### Conditional CRPS (cCRPS) — chained, independent and copula models
+### Conditional CRPS (cCRPS) — chained and independent models
 
 The `chained` wrapper additionally reports **`conditional_crps`**, a strictly
 proper scoring rule for the *joint* law. Using the chain-rule factorization
@@ -42,7 +42,7 @@ property of the fitted conditionals, not of the emitted sample ensemble, so it i
 computed on the wrapper (`.conditional_crps(X, Y)`) rather than in the
 sample-based `metrics` module.
 
-Three wrappers expose it, and they are directly comparable (same strictly proper
+Two wrappers expose it, and they are directly comparable (same strictly proper
 joint rule, same realized targets, same seeded chain orders — `chain_orders`,
 identity plus `CHAINED_N_ORDERS - 1` permutations):
 
@@ -55,24 +55,11 @@ identity plus `CHAINED_N_ORDERS - 1` permutations):
   precisely the value of conditioning on previous targets (`cCRPS` ≠ summed
   marginal CRPS for a dependence-aware model; equal, by construction, here).
 
-- **`copula`** — the copula law is `U ~ C`, `Y_k = F_k^{-1}(U_k | x)`, so each
-  sequential conditional is `Y_k | (y_S, x) = F_k^{-1}(U_k | U_S = u_S)` with
-  `u_S = F_S(y_S | x)`. cCRPS is estimated from draws of the vine conditional
-  `C_{k|S}(· | u_S)` mapped through `F_k^{-1}` (weighted fair CRPS; the first
-  coordinate uses the closed-form marginal CRPS). A closed form
-  (h-function recursion) exists only for orders whose prefixes are all sub-vines
-  — `2^(d-1)` of the `d!` orders of any R-vine — so the conditional is *sampled*:
-  exactly via `Vinecop.sample_conditional` when the conditioning set is a
-  sub-vine, by likelihood weighting otherwise. This works for every order and
-  every `d`; the estimate is unbiased up to Monte-Carlo noise and an `O(1/m)`
-  self-normalisation bias. See `wrappers/copula_ccrps.py`; validated against
-  closed-form Gaussian-copula and rotated-Clayton conditionals in
-  `tests/multivariate/test_copula_ccrps.py`.
-
-It is **not** implemented for the native joint samplers (`forest_diffusion`,
-`drforest`, `sls_tabicl`), which expose no conditional law given observed targets. The
-leaderboard ranks `conditional_crps` over `chained` + `independent` + `copula`;
-the other models simply omit the column.
+It is **not** implemented for the copula wrapper, whose conditionals along most
+chain orders have no closed form, nor for the native joint samplers
+(`forest_diffusion`, `drforest`, `sls_tabicl`), which expose no conditional law
+given observed targets. The leaderboard ranks `conditional_crps` over `chained` +
+`independent`; the other models simply omit the column.
 
 ### HDR coverage (`coverage_{20,40,60,80,90,95}`) — all models
 

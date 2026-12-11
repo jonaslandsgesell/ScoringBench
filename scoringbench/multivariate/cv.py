@@ -88,8 +88,8 @@ def run_fold(
             # Conditional CRPS (cCRPS) needs the fitted sequential conditionals
             # scored on the observed targets, not just the emitted sample
             # ensemble, so it is reported by any wrapper that exposes
-            # ``conditional_crps`` — the chained, independent and copula
-            # wrappers — and omitted by the rest.  The leaderboard therefore
+            # ``conditional_crps`` — the chained and independent wrappers —
+            # and omitted by the rest.  The leaderboard therefore
             # ranks cCRPS over those variants.
             if hasattr(model, "conditional_crps"):
                 try:
