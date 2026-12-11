@@ -263,7 +263,7 @@ def test_sample_based_tops_up_until_converged():
     from scoringbench.common import convergence
 
     class Toy(SampleBasedWrapper):
-        N_SAMPLES = 40
+        N_SAMPLES = 16
         SAMPLE_CHUNK = 30
         rng = np.random.default_rng(0)
 
@@ -271,8 +271,8 @@ def test_sample_based_tops_up_until_converged():
             return self.rng.standard_normal((len(X), n_samples))
 
     samples = Toy()._collect_samples(np.zeros((5, 2)))
-    assert samples.shape[1] > 40
-    assert (samples.shape[1] - 40) % convergence.BATCH_SIZE == 0
+    assert samples.shape[1] > 16
+    assert (samples.shape[1] - 16) % convergence.BATCH_SIZE == 0
     assert np.unique(samples[0]).size == samples.shape[1]
 
 

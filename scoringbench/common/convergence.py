@@ -16,8 +16,13 @@ from typing import Callable
 import numpy as np
 from scipy.linalg import eigh
 
-# 4 groups give B/n rank 3; with 2 groups B/n has rank 1.
+# Vehtari et al. (2021, arXiv:1903.08008, Sec. 2) "recommend running at least four chains by default".
 N_GROUPS: int = 4
+# Threshold on sqrt(R^p), the square-root scale on which R thresholds are stated.  Gelman et al. (2004,
+# Bayesian Data Analysis, 2nd ed.): "for most examples, values below 1.1 are acceptable, but for a final
+# analysis in a critical problem, a higher level of precision may be required."  To ensure convergence we
+# take the stricter 1.01.
+# R^p is a variance ratio, so this is R^p < 1.0201.
 EPSILON: float = 1.01
 # The diagnostic is a summary over test cases, so a subsample of them suffices.
 MAX_INSTANCES: int = 512
@@ -78,16 +83,16 @@ def max_mpsrf(samples: np.ndarray, rng: np.random.Generator) -> float:
 
 
 def top_up(samples: np.ndarray, draw: Callable[[int], np.ndarray], name: str) -> np.ndarray:
-    """Append ``draw(BATCH_SIZE)`` along axis 1 until :func:`max_mpsrf` < ``EPSILON``, or log the ``MAX_SAMPLES`` cap."""
+    """Append ``draw(BATCH_SIZE)`` along axis 1 until ``sqrt(max_mpsrf) < EPSILON``; log if another batch would exceed ``MAX_SAMPLES``."""
     rng = np.random.default_rng(SEED)
-    while samples.shape[1] < MAX_SAMPLES:
-        if max_mpsrf(samples, rng) < EPSILON:
-            return samples
+    while (root := np.sqrt(max_mpsrf(samples, rng))) >= EPSILON:
+        if samples.shape[1] + BATCH_SIZE > MAX_SAMPLES:
+            _cap_logger().warning(
+                "sample cap hit: model=%s n_samples=%d sqrt(max_mpsrf)=%.4f epsilon=%.3f (not converged)",
+                name, samples.shape[1], root, EPSILON,
+            )
+            break
         samples = np.concatenate([samples, np.asarray(draw(BATCH_SIZE), dtype=np.float64)], axis=1)
-    _cap_logger().warning(
-        "sample cap hit: model=%s n_samples=%d max_mpsrf=%.4f epsilon=%.3f (not converged)",
-        name, samples.shape[1], max_mpsrf(samples, rng), EPSILON,
-    )
     return samples
 
 

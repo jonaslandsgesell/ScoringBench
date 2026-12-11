@@ -149,7 +149,8 @@ def test_invalid_input_raises(chains, match):
 
 
 def test_top_up_stops_below_epsilon(monkeypatch):
-    values = iter([1.5, 1.2, convergence.EPSILON - 1e-9])
+    # EPSILON = 1.01 bounds sqrt(R^p), so R^p = 1.021 continues and R^p = 1.019 stops.
+    values = iter([1.5, 1.021, 1.019])
     monkeypatch.setattr(convergence, "max_mpsrf", lambda samples, rng: next(values))
     out = convergence.top_up(np.zeros((3, 40)), lambda n: np.ones((3, n)), "toy")
     assert out.shape == (3, 40 + 2 * convergence.BATCH_SIZE)
@@ -160,7 +161,8 @@ def test_top_up_logs_cap(monkeypatch, tmp_path):
     monkeypatch.setattr(convergence, "MAX_SAMPLES", 1000)
     monkeypatch.setattr(convergence, "CAP_LOG_FILE", str(tmp_path / "cap.log"))
     out = convergence.top_up(np.zeros((3, 40)), lambda n: np.ones((3, n)), "toy")
-    assert out.shape[1] == 1040
+    # 540 + 500 would exceed MAX_SAMPLES = 1000.
+    assert out.shape[1] == 540
     for h in logging.getLogger("scoringbench.convergence").handlers:
         h.flush()
     assert "sample cap hit: model=toy" in (tmp_path / "cap.log").read_text()

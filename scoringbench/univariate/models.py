@@ -106,6 +106,8 @@ MODEL_PATH_MAP = {
 # ---------------------------------------------------------------------------
 
 N_EPOCHS = 80
+# Initial draws per test sample for the sample-based models, before the convergence top-up.
+N_DRAWS = 400
 
 
 def _create_finetune_model_tabpfn(beta_name, tabpfn_version):
@@ -357,13 +359,13 @@ MODELS = {
 
     "nflows_rqs": lambda: NFlowsWrapper(
         n_layers=4, hidden_features=64, num_bins=8,
-        n_epochs=300, batch_size=256, lr=1e-3, n_samples=300,
+        n_epochs=300, batch_size=256, lr=1e-3, n_samples=N_DRAWS,
     ),
-    "pymc_bart": lambda: BARTWrapper(num_trees=50, draws=150, tune=200, chains=2, cores=1),
+    "pymc_bart": lambda: BARTWrapper(num_trees=50, draws=N_DRAWS // 2, tune=200, chains=2, cores=1),
     "forest_diffusion_flow": lambda: ForestDiffusionWrapper(
         n_t=25, duplicate_K=100, diffusion_type="flow",
         n_estimators=100, max_depth=7, n_jobs=-1,
-        n_samples=100, sample_chunk=10, random_state=0
+        n_samples=N_DRAWS, sample_chunk=10, random_state=0
     ),
 
     **dict_cde_models,

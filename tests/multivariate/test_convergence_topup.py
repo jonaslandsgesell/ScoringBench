@@ -1,4 +1,4 @@
-"""Both multivariate wrapper bases top up with fresh draws while the MPSRF is above ``EPSILON``."""
+"""Both multivariate wrapper bases top up with fresh draws while ``sqrt(MPSRF)`` is above ``EPSILON``."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from scoringbench.multivariate.wrappers.sample_based import SampleBasedWrapper
 from .test_coupling_recovery import _GaussGridSampler
 
 N_TEST = 5
-N_START = 40
+N_START = 16
 
 
 class _Toy(SampleBasedWrapper):
@@ -46,7 +46,7 @@ def test_tops_up_until_converged(monkeypatch, make):
     assert (samples.shape[1] - N_START) % convergence.BATCH_SIZE == 0
     assert np.unique(samples[0, :, 0]).size == samples.shape[1]
     # Re-checked with a fresh random partition, so allow slack above EPSILON.
-    assert convergence.max_mpsrf(samples, np.random.default_rng(1)) < 1.05
+    assert np.sqrt(convergence.max_mpsrf(samples, np.random.default_rng(1))) < 1.02 * convergence.EPSILON
 
 
 @pytest.mark.parametrize("make", [_Toy, _independent])
