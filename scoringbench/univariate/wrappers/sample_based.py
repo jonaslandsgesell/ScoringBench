@@ -4,18 +4,16 @@
     Base class for genuinely sample-based models (normalizing flows, BART, …).
     Subclasses only implement ``_draw_samples(X, n)`` returning an
     ``(n_test, n)`` array of conditional draws of the target.  The base class
-    accumulates draws in chunks under a wall-clock budget
-    (``MAX_SAMPLE_SECONDS``, default 120 s — it may sample for at most two
-    minutes, then derives the PMF from whatever was collected) and converts the
-    pooled draws into a ``DistributionPrediction``.
+    accumulates draws in chunks, tops them up until the Brooks & Gelman PSRF
+    converges (``scoringbench.common.convergence``), and converts the pooled
+    draws into a ``DistributionPrediction``.
 """
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 
+from ...common.convergence import top_up
 from .base import DistributionPrediction, ProbabilisticWrapper
 
 
@@ -74,20 +72,15 @@ def samples_to_distribution(
 class SampleBasedWrapper(ProbabilisticWrapper):
     """Base class for models whose predictive density is accessed via sampling.
 
-    Subclasses implement :meth:`_draw_samples`. The PMF is derived from the
-    pooled draws; sampling is capped at ``MAX_SAMPLE_SECONDS`` wall-clock
-    seconds per ``predict_distribution`` call.
+    Subclasses implement :meth:`_draw_samples`, which must return fresh draws on
+    every call. The PMF is derived from the pooled draws.
 
     Class attributes
     ----------------
     N_SAMPLES : int
-        Target number of conditional draws per test instance (default 300).
+        Initial draws per test instance (default 300).
     SAMPLE_CHUNK : int
-        Draws requested per call to ``_draw_samples``; the budget is checked
-        between chunks. Set equal to ``N_SAMPLES`` for one-shot samplers.
-    MAX_SAMPLE_SECONDS : float
-        Hard wall-clock cap on sampling (default 120 s). Once exceeded, the PMF
-        is built from whatever draws were collected so far.
+        Draws requested per call to ``_draw_samples``; 0 draws each request in one call.
     N_BINS : int or None
         Cap on native equal-mass nodes passed to
         :func:`samples_to_distribution`; ``None`` keeps every draw.
@@ -95,31 +88,27 @@ class SampleBasedWrapper(ProbabilisticWrapper):
 
     N_SAMPLES: int = 300
     SAMPLE_CHUNK: int = 100
-    MAX_SAMPLE_SECONDS: float = 120.0
     N_BINS: int | None = None
 
     def _draw_samples(self, X, n_samples: int) -> np.ndarray:
         """Return an ``(n_test, n_samples)`` array of conditional target draws."""
         raise NotImplementedError
 
-    def _collect_samples(self, X) -> np.ndarray:
-        target = int(self.N_SAMPLES)
-        chunk = int(self.SAMPLE_CHUNK) or target
+    def _draw_chunked(self, X, n: int) -> np.ndarray:
+        chunk = int(self.SAMPLE_CHUNK) or n
         collected: list[np.ndarray] = []
         n_have = 0
-        start = time.monotonic()
-        while n_have < target:
-            take = min(chunk, target - n_have)
-            s = np.asarray(self._draw_samples(X, take), dtype=np.float64)
+        while n_have < n:
+            s = np.asarray(self._draw_samples(X, min(chunk, n - n_have)), dtype=np.float64)
             if s.ndim == 1:
                 s = s[:, None]
             collected.append(s)
             n_have += s.shape[1]
-            if time.monotonic() - start >= self.MAX_SAMPLE_SECONDS:
-                break
-        if not collected:
-            raise RuntimeError("No samples were drawn.")
         return np.concatenate(collected, axis=1)
+
+    def _collect_samples(self, X) -> np.ndarray:
+        """``N_SAMPLES`` draws, topped up until the Brooks & Gelman PSRF converges (:func:`top_up`)."""
+        return top_up(self._draw_chunked(X, int(self.N_SAMPLES)), lambda n: self._draw_chunked(X, n), type(self).__name__)
 
     def predict_distribution(self, X) -> DistributionPrediction:
         samples = self._collect_samples(X)

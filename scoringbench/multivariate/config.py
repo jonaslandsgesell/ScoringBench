@@ -37,12 +37,9 @@ TARGET_DIM = 2
 N_DRAWS = int(os.environ.get("SB_N_DRAWS", 600))   # override for memory-bound chained sampling
 
 # ---------------------------------------------------------------------------
-# Monte-Carlo convergence diagnostic (MPSRF / multivariate Gelman–Rubin)
+# Monte-Carlo convergence: Brooks & Gelman (1998) MPSRF top-up, parameters in
+# scoringbench.common.convergence.
 # ---------------------------------------------------------------------------
-# Diagnostic parameters (n_groups, epsilon, max_instances, max_samples,
-# batch_size) live in ``scoringbench.multivariate.convergence`` as
-# DEFAULT_* constants — they are properties of the diagnostic algorithm, not
-# of the benchmark.  Only the on/off switch belongs here.
 CONV_ENABLED = True          # set False to skip adaptive top-up in wrappers
 
 # ---------------------------------------------------------------------------

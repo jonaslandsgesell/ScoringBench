@@ -5,9 +5,8 @@ Bayesian Additive Regression Trees via ``pymc_bart``. A sample-based model:
 and ``predict_distribution`` draws posterior-predictive samples for each test
 row, which the :class:`SampleBasedWrapper` base converts into the standard PMF.
 
-The posterior-predictive draw is a single batched call, so its cost is governed
-by the trace size (``chains * draws``) chosen at fit time; the base class's
-``MAX_SAMPLE_SECONDS`` budget still bounds repeated draws.
+Each posterior-predictive pass yields ``chains * draws`` draws per test row;
+larger requests take several passes, each with a fresh seed.
 """
 
 from __future__ import annotations
@@ -29,15 +28,15 @@ class BARTWrapper(SampleBasedWrapper):
     tune : int
         Tuning (warm-up) iterations per chain.
     chains : int
-        Number of MCMC chains. Total posterior-predictive samples per test row
-        is ``chains * draws``.
+        Number of MCMC chains. One posterior-predictive pass gives
+        ``chains * draws`` samples per test row.
     cores : int
         Number of cores for sampling.
     random_state : int
         Seed for MCMC and posterior-predictive sampling.
     """
 
-    SAMPLE_CHUNK = 0  # one-shot posterior-predictive draw
+    SAMPLE_CHUNK = 0
 
     def __init__(
         self,
@@ -57,6 +56,7 @@ class BARTWrapper(SampleBasedWrapper):
         self.N_SAMPLES = int(chains * draws)
 
         self._model = None
+        self._rng: np.random.Generator | None = None
         self._idata = None
         self._n_features = None
 
@@ -94,6 +94,7 @@ class BARTWrapper(SampleBasedWrapper):
                 progressbar=False,
             )
         self._model = model
+        self._rng = np.random.default_rng(self.random_state)
         return self
 
     def _draw_samples(self, X, n_samples: int) -> np.ndarray:
@@ -101,17 +102,23 @@ class BARTWrapper(SampleBasedWrapper):
 
         X = self._sanitize_X(X)
         n_test = X.shape[0]
+        # Without "mu" in the trace pymc regenerates it from the stored trees at the new X;
+        # pymc >= 6 would otherwise reuse the in-sample trace values.
+        trace = self._idata.posterior["sigma"].to_dataset()
+        passes: list[np.ndarray] = []
+        n_have = 0
         with self._model:
             pm.set_data({"X": X})
-            pp = pm.sample_posterior_predictive(
-                self._idata,
-                predictions=True,
-                progressbar=False,
-                random_seed=self.random_state,
-            )
-        # (chains, draws, n_test) -> (n_test, chains*draws)
-        arr = np.asarray(pp.predictions["y_obs"].values, dtype=np.float64)
-        samples = arr.reshape(-1, n_test).T
-        if n_samples is not None and samples.shape[1] > n_samples:
-            samples = samples[:, :n_samples]
-        return samples
+            while n_have < n_samples:
+                # A fixed seed would repeat the same draws on every pass.
+                pp = pm.sample_posterior_predictive(
+                    trace,
+                    predictions=True,
+                    progressbar=False,
+                    random_seed=self._rng,
+                )
+                # (chains, draws, n_test) -> (n_test, chains*draws)
+                arr = np.asarray(pp.predictions["y_obs"].values, dtype=np.float64)
+                passes.append(arr.reshape(self.chains * self.draws, n_test).T)
+                n_have += passes[-1].shape[1]
+        return np.concatenate(passes, axis=1)[:, :n_samples]

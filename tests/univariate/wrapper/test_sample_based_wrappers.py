@@ -9,7 +9,6 @@ library is absent.
 
 from __future__ import annotations
 
-import time
 
 import numpy as np
 import pytest
@@ -105,28 +104,30 @@ def _assert_learns(dist: DistributionPrediction, y_test: np.ndarray):
 # ---------------------------------------------------------------------------
 
 def test_quantiles_to_distribution_shapes():
-    # Nodes-as-edges: the quantile values ARE the bin edges (no invented tail);
-    # the unreported tail masses alpha_0 / 1 - alpha_{K-1} sit as zero-width
-    # atoms on the outermost quantiles.  K interior levels therefore give K + 2
-    # edges and K + 1 bins, with masses [alpha_0, diff(alphas), 1 - alpha_{K-1}].
+    # Nodes-as-edges: the quantile values ARE the interior bin edges; the
+    # unreported tail masses alpha_0 / 1 - alpha_{K-1} fill one slab per tail out
+    # to the support edge (with_tail_atoms).  K interior levels therefore give
+    # K + 2 edges and K + 1 bins, with masses [alpha_0, diff(alphas), 1 - alpha_{K-1}].
     alphas = np.array([0.25, 0.5, 0.75])
     q = np.array([[0.0, 1.0, 2.0], [1.0, 1.5, 4.0]])
-    dist = quantiles_to_distribution(q, alphas, train_range=_train_range(q))
+    lo, hi = _train_range(q)
+    dist = quantiles_to_distribution(q, alphas, train_range=(lo, hi))
     assert dist.probas.shape == (2, len(alphas) + 1)
     assert dist.bin_edges.shape == (2, len(alphas) + 2)
     np.testing.assert_allclose(dist.probas.sum(axis=1), 1.0)
 
-    # Edges are the quantiles verbatim with the outermost ones doubled (atoms).
+    # Interior edges are the quantiles verbatim; the tail slabs reach the support edge.
     q_sorted = np.sort(q, axis=1)
+    outer_lo = np.minimum(lo, q_sorted[:, :1])
+    outer_hi = np.maximum(hi, q_sorted[:, -1:])
     np.testing.assert_allclose(
-        dist.bin_edges, np.concatenate([q_sorted[:, :1], q_sorted, q_sorted[:, -1:]], axis=1),
-        rtol=1e-12)
+        dist.bin_edges, np.concatenate([outer_lo, q_sorted, outer_hi], axis=1), rtol=1e-12)
     # Masses are the exact level increments, independent of the quantile values.
     expected = np.array([0.25, 0.25, 0.25, 0.25])
     np.testing.assert_allclose(dist.probas, np.broadcast_to(expected, dist.probas.shape), rtol=1e-12)
-    # Support is exactly the quantile hull -- no invented tail either side.
-    np.testing.assert_allclose(dist.bin_edges[:, 0], q[:, 0])
-    np.testing.assert_allclose(dist.bin_edges[:, -1], q[:, -1])
+    # Every row reaches the shared support, also the row whose hull [1, 4] is narrower.
+    np.testing.assert_allclose(dist.bin_edges[:, 0], lo)
+    np.testing.assert_allclose(dist.bin_edges[:, -1], hi)
 
 
 def test_samples_to_distribution_recovers_mean():
@@ -142,7 +143,8 @@ def test_samples_to_distribution_recovers_mean():
 #
 # The native PMF grid uses the sorted draws as quantile nodes at the Hazen levels
 # ``(k - 0.5) / n``: interior masses ``1 / n`` between consecutive draws, tied draws
-# as zero-width atoms, and ``1 / 2n`` tail atoms at the min / max draw.  An
+# as zero-width atoms, and ``1 / 2n`` tail slabs from the min / max draw out to the
+# support edge (zero-width atoms when the draw already reaches it).  An
 # outlying draw therefore no longer coarsens every other bin (the former
 # equal-width hull grid did).  Density rules read ``.resampled`` instead.
 #
@@ -164,16 +166,17 @@ _TIED_ROWS = [
 def test_native_nodes_are_the_sorted_draws_with_hazen_tails(row_idx):
     row = _TIED_ROWS[row_idx][None, :]
     n = row.shape[1]
-    dist = samples_to_distribution(row, train_range=_train_range(row))
+    lo, hi = _train_range(row)
+    dist = samples_to_distribution(row, train_range=(lo, hi))
 
     edges, probas = dist.bin_edges[0], dist.probas[0]
     np.testing.assert_array_equal(edges[1:-1], np.sort(row[0]))
-    assert edges[0] == edges[1] == row.min()
-    assert edges[-1] == edges[-2] == row.max()
+    assert edges[0] == min(lo, row.min())
+    assert edges[-1] == max(hi, row.max())
     np.testing.assert_allclose(probas[[0, -1]], 0.5 / n, rtol=1e-12)
     np.testing.assert_allclose(probas[1:-1], 1.0 / n, rtol=1e-12)
     if np.unique(row).size == 1:
-        assert np.all(np.diff(edges) == 0.0), "all-identical draws must stay a Dirac"
+        assert np.all(np.diff(edges[:-1]) == 0.0), "all-identical draws stay a Dirac up to the upper slab"
 
 
 @pytest.mark.parametrize("row_idx", range(len(_TIED_ROWS)))
@@ -182,12 +185,15 @@ def test_native_cdf_hits_the_hazen_level_of_every_distinct_draw(row_idx):
     the Hazen half-mass convention, so no mass leaks away from the draws."""
     row = _TIED_ROWS[row_idx][None, :]
     n = row.shape[1]
-    dist = samples_to_distribution(row, train_range=_train_range(row))
+    lo, hi = _train_range(row)
+    dist = samples_to_distribution(row, train_range=(lo, hi))
     edges, cdf = dist.bin_edges[0], np.r_[0.0, np.cumsum(dist.probas[0])]
     values, counts = np.unique(row, return_counts=True)
     for value, cum in zip(values, np.cumsum(counts)):
         last = np.flatnonzero(edges == value)[-1]
-        expected = 1.0 if value == values[-1] else (cum - 0.5) / n
+        # The upper 1 / 2n tail lies beyond the max draw unless the draw reaches the support edge.
+        reaches_edge = value == values[-1] and value >= hi
+        expected = 1.0 if reaches_edge else (cum - 0.5) / n
         assert cdf[last] == pytest.approx(expected, abs=1e-12)
 
 
@@ -253,24 +259,22 @@ def test_ecdf_grid_energy_score_nonzero_on_tied_draws():
         assert metrics[k] > 0.0, f"{k} == {metrics[k]} (expected > 0)"
 
 
-def test_sample_based_timeout_is_respected():
-    class SlowWrapper(SampleBasedWrapper):
-        N_SAMPLES = 1000
-        SAMPLE_CHUNK = 50
-        MAX_SAMPLE_SECONDS = 0.3
+def test_sample_based_tops_up_until_converged():
+    from scoringbench.common import convergence
+
+    class Toy(SampleBasedWrapper):
+        N_SAMPLES = 40
+        SAMPLE_CHUNK = 30
+        rng = np.random.default_rng(0)
 
         def _draw_samples(self, X, n_samples):
-            time.sleep(0.1)
-            return np.zeros((len(X), n_samples))
+            return self.rng.standard_normal((len(X), n_samples))
 
-    w = SlowWrapper()
-    X = np.zeros((3, 2))
-    t0 = time.monotonic()
-    samples = w._collect_samples(X)
-    elapsed = time.monotonic() - t0
-    # Stopped early: fewer than the full target, and not absurdly over budget.
-    assert samples.shape[1] < 1000
-    assert elapsed < 2.0
+    samples = Toy()._collect_samples(np.zeros((5, 2)))
+    assert samples.shape[1] > 40
+    assert (samples.shape[1] - 40) % convergence.BATCH_SIZE == 0
+    assert np.unique(samples[0]).size == samples.shape[1]
+
 
 # ---------------------------------------------------------------------------
 # Per-model integration tests (skip if library missing)
@@ -303,6 +307,20 @@ def test_bart_integration():
     model.fit(Xtr, ytr)
     dist = model.predict_distribution(Xte)
     _assert_learns(dist, yte)
+
+
+def test_bart_topup_draws_are_not_repeated():
+    pytest.importorskip("pymc")
+    pytest.importorskip("pymc_bart")
+    from scoringbench.univariate.wrappers.bart_wrapper import BARTWrapper
+
+    Xtr, ytr, Xte, _ = _make_data(n_train=50, n_test=4)
+    model = BARTWrapper(num_trees=5, draws=50, tune=50, chains=2, cores=1)
+    model.fit(Xtr, ytr)
+    model.N_SAMPLES = 3 * model.chains * model.draws  # forces more than one posterior-predictive pass
+    samples = model._collect_samples(Xte)
+    assert samples.shape[1] >= model.N_SAMPLES - 1
+    assert all(np.unique(row).size == samples.shape[1] for row in samples)
 
 
 @pytest.mark.slow

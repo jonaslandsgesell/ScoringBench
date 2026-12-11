@@ -38,17 +38,9 @@ from typing import Callable
 
 import numpy as np
 
+from ...common.convergence import top_up
 from .. import config as _config
 from ..config import N_DRAWS, SEED
-from ..convergence import (
-    DEFAULT_BATCH_SIZE,
-    DEFAULT_EPSILON,
-    DEFAULT_MAX_INSTANCES,
-    DEFAULT_MAX_SAMPLES,
-    DEFAULT_N_GROUPS,
-    assess_sample_prediction,
-    log_sample_cap_hit,
-)
 from ..prediction import MultivariateSamplePrediction
 from .base import MultivariateWrapper, as_2d_features, as_2d_targets
 
@@ -138,53 +130,15 @@ class _ComposedMultiOutputWrapper(MultivariateWrapper):
         return self
 
     def predict_ensemble(self, X) -> MultivariateSamplePrediction:
-        """Draw the initial ensemble, then adaptively top up until R̂ converges.
-
-        After the initial ``_n_draws`` draws, if ``config.CONV_ENABLED`` is set
-        the multivariate R̂ (Vats & Knudson 2020, det-form) is evaluated on a
-        subsample of test instances.  Additional draws are collected in
-        ``DEFAULT_BATCH_SIZE`` chunks until R̂ < ``DEFAULT_EPSILON`` or
-        ``DEFAULT_MAX_SAMPLES`` is reached.  There is no wall-clock budget.  If
-        the cap is hit without converging it is recorded via
-        :func:`log_sample_cap_hit`.  No draws are discarded (i.i.d. MC, not MCMC).
-        """
+        """Draw ``n_draws`` draws, topped up until the Brooks & Gelman MPSRF converges if ``config.CONV_ENABLED``."""
         X = as_2d_features(X)
         rng = np.random.default_rng(self._seed)
         samples = np.asarray(self._draw(X, self._n_draws, rng), dtype=np.float64)
 
-        if not getattr(_config, "CONV_ENABLED", False):
+        if not _config.CONV_ENABLED:
             return MultivariateSamplePrediction(samples=samples)
-
-        last_rhat: float | None = None
-        while samples.shape[1] < DEFAULT_MAX_SAMPLES:
-            pred_tmp = MultivariateSamplePrediction(samples=samples)
-            try:
-                diag = assess_sample_prediction(
-                    pred_tmp,
-                    n_groups=DEFAULT_N_GROUPS,
-                    epsilon=DEFAULT_EPSILON,
-                    max_instances=DEFAULT_MAX_INSTANCES,
-                )
-            except ValueError as exc:
-                warnings.warn(
-                    f"convergence check skipped (adaptive top-up): {exc}",
-                    RuntimeWarning, stacklevel=2,
-                )
-                break
-            last_rhat = diag.rhat_max
-            if diag.rhat_max < DEFAULT_EPSILON:
-                break
-            extra = np.asarray(self._draw(X, DEFAULT_BATCH_SIZE, rng), dtype=np.float64)
-            samples = np.concatenate([samples, extra], axis=1)
-        else:
-            # Cap reached without a convergence/exception break -> not converged.
-            log_sample_cap_hit(
-                model=type(self).__name__,
-                n_samples=int(samples.shape[1]),
-                rhat_max=last_rhat,
-            )
-
-        return MultivariateSamplePrediction(samples=samples)
+        return MultivariateSamplePrediction(
+            samples=top_up(samples, lambda n: self._draw(X, n, rng), type(self).__name__))
 
 
 # ---------------------------------------------------------------------------
