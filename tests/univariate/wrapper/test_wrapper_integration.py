@@ -182,6 +182,24 @@ def _make_tabldm():
     return TabLDMWrapper(device="cuda:0" if device == "cuda" else device)
 
 
+def _make_tabldm_v2():
+    """Xiaomi-TabLDM v2 regressor — 999-quantile head.
+
+    The checkpoint is resolved from $TABLDM_V2_CKPT, a local
+    additional_models/ checkout, or the pinned Hugging Face revision.
+    """
+    pytest.importorskip("tabldm")
+    from scoringbench.univariate.wrappers.tabldm_v2 import (
+        TabLDMv2Wrapper,
+        resolve_tabldm_v2_checkpoint,
+    )
+    try:
+        ckpt = resolve_tabldm_v2_checkpoint()
+    except FileNotFoundError as exc:
+        pytest.skip(f"TabLDM v2 checkpoint not available: {exc}")
+    return TabLDMv2Wrapper(model_path=ckpt, device=_cuda_or_cpu())
+
+
 def _make_causilo(model_version="1.0", sdk_version="1.0.1", n_estimators=8):
     sdk = pytest.importorskip("causilo")
     if sdk.__version__ != sdk_version:
@@ -426,6 +444,7 @@ MODEL_FACTORIES = [
     pytest.param(("TabSilWrapper",            _make_tabsil),       id="TabSilWrapper"),
     pytest.param(("KumoTabularSmallWrapper",  _make_kumo_tabular_small), id="KumoTabularSmallWrapper"),
     pytest.param(("TabLDMWrapper",            _make_tabldm),       id="TabLDMWrapper"),
+    pytest.param(("TabLDMv2Wrapper",         _make_tabldm_v2),   id="TabLDMv2Wrapper"),
     pytest.param(("PytabkitRealMLPWrapper",   _make_pytabkit),     id="PytabkitRealMLPWrapper"),
     pytest.param(("CatBoostQuantileWrapper",  _make_catboost_quantile), id="CatBoostQuantileWrapper"),
     pytest.param(("CrepesWrapper",            _make_crepes),         id="CrepesWrapper"),

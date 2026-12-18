@@ -8,7 +8,10 @@ catboost>=1.0.0
 tabpfn
 tabpfn-client>=0.11.2  # hosted API (TabPFN-4); needs TABPFN_TOKEN
 tabicl
-Xiaomi-TabLDM @ git+https://github.com/xiaomi-research/xiaomi-tabldm.git
+# TabLDM v2 (tabldm_v2), pinned to the submitted commit. The v2 tree also
+# ships the v1 estimators, so this line covers tabldm_v1 too; the two cannot be
+# installed together (same distribution name, Xiaomi-TabLDM).
+Xiaomi-TabLDM @ git+https://github.com/xiaomi-research/xiaomi-tabldm.git@13cc68eb5f6053eeda40568790f8d46043a0e9ba
 causilo==1.0.1
 pytabkit
 crepes

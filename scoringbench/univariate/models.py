@@ -39,6 +39,8 @@ from .wrappers import (
     KumoTabularMediumWrapper,
     KumoTabularLargeWrapper,
     TabLDMWrapper,
+    TabLDMv2Wrapper,
+    resolve_tabldm_v2_checkpoint,
     CausiloWrapper,
     TabDPTWrapper,
     XGBVectorWrapper,
@@ -254,6 +256,11 @@ MODELS = {
     # Explicit index: TabLDM calls torch.cuda.set_device(device), which
     # rejects a bare "cuda" (its default when device=None).
     "tabldm_v1": lambda: TabLDMWrapper(device="cuda:0"),
+    # v2 with library defaults: enhance="binary,multiclass" keeps the
+    # regression arm off, so this entry runs the plain regression recipe. The
+    # checkpoint is resolved by the wrapper ($TABLDM_V2_CKPT, a local
+    # additional_models/ checkout, or the pinned Hugging Face id).
+    "tabldm_v2": lambda: TabLDMv2Wrapper(device="cuda:0"),
     "tabdptv1_3": lambda: TabDPTWrapper(n_ensembles=8),
     "exaonetabular": lambda: EXAONETabularWrapper(device="cuda:0"),
     "exaonetabular_v1_5": lambda: EXAONETabularV15Wrapper(preset="base", device="cuda:0"),

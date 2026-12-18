@@ -324,6 +324,15 @@
     }
   },
   {
+    "model_name": "tabldm_v2",
+    "organization": "Xiaomi Research",
+    "links": {
+      "paper": "https://arxiv.org/abs/2609.03880",
+      "huggingface": "https://huggingface.co/occams/Xiaomi-TabLDM/tree/c93f4fefab4994b6abab8e1f6ef8099ad1cd5ae5",
+      "github": "https://github.com/xiaomi-research/xiaomi-tabldm/tree/13cc68eb5f6053eeda40568790f8d46043a0e9ba"
+    }
+  },
+  {
     "model_name": "tabdptv1_3",
     "organization": "Layer6 AI",
     "links": {
