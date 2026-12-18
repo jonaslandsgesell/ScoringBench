@@ -57,6 +57,7 @@ EXPECTED_FLAGS = {
     ("tabicl", "TabICLWrapper"): False,
     ("tabicl", "FinetuneTabICLWrapper"): False,
     ("tabldm", "TabLDMWrapper"): False,
+    ("tabldm_v2", "TabLDMv2Wrapper"): True,
     ("tabdpt", "TabDPTWrapper"): False,
     ("synthefy", "SynthefyWrapper"): False,
     ("mitra_finetune_wrapper", "MitraFinetuneWrapper"): False,

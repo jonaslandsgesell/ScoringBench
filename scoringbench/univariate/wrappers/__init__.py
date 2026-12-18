@@ -46,6 +46,7 @@ _OPTIONAL = [
     ("KumoTabularMediumWrapper", "kumo"),
     ("KumoTabularLargeWrapper", "kumo"),
     ("TabLDMWrapper", "tabldm"),
+    ("TabLDMv2Wrapper", "tabldm_v2"),
     ("XGBVectorWrapper", "xgb_vector"), ("XGBQuantileVectorWrapper", "xgb_vector"),
     ("XGBLSSWrapper", "xgblss_wrapper"), ("CatBoostQuantileWrapper", "catboost_wrapper"),
     ("CrepesWrapper", "crepes_wrapper"),
@@ -84,6 +85,12 @@ try:
 except Exception:
     resolve_mitra2_checkpoint = None  # type: ignore[assignment]
 
+# Pure-python helper (no heavy deps): resolve the TabLDM v2 checkpoint.
+try:
+    from .tabldm_v2 import resolve_tabldm_v2_checkpoint  # noqa: F401
+except Exception:
+    resolve_tabldm_v2_checkpoint = None  # type: ignore[assignment]
+
 __all__ = [
     "CausiloWrapper",
     "SynthefyWrapper",
@@ -105,6 +112,7 @@ __all__ = [
     "KumoTabularMediumWrapper",
     "KumoTabularLargeWrapper",
     "TabLDMWrapper",
+    "TabLDMv2Wrapper",
     "XGBVectorWrapper",
     "XGBQuantileVectorWrapper",
     "XGBLSSWrapper",
