@@ -344,6 +344,16 @@ def _make_exaonetabular():
     return EXAONETabularWrapper(device=_cuda_or_cpu())
 
 
+def _make_exaonetabular_v1_5():
+    """EXAONE Tabular v1.5 (Fast preset) — CUDA only; downloads the checkpoint on first use."""
+    pytest.importorskip("exaonetabular")
+    import torch
+    if not torch.cuda.is_available():
+        pytest.skip("EXAONE Tabular v1.5 requires CUDA")
+    from scoringbench.univariate.wrappers.exaonetabular_v1_5 import EXAONETabularV15Wrapper
+    return EXAONETabularV15Wrapper(preset="fast")
+
+
 def _make_forest_diffusion():
     """ForestDiffusion (XGBoost-based flow) — small/fast settings for CI."""
     pytest.importorskip("ForestDiffusion")
@@ -428,6 +438,7 @@ MODEL_FACTORIES = [
     pytest.param(("MitraFinetuneWrapper",     _make_mitra),        id="MitraFinetuneWrapper"),
     pytest.param(("EXAONETabularWrapper",     _make_exaonetabular),  id="EXAONETabularWrapper",
                  marks=pytest.mark.skip(reason="predict() hangs after fit — disabled until fixed")),
+    pytest.param(("EXAONETabularV15Wrapper",  _make_exaonetabular_v1_5), id="EXAONETabularV15Wrapper"),
 ]
 
 # CDE (freelunchtheorem) estimators — one registry entry per maintained preset.

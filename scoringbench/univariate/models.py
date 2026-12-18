@@ -59,6 +59,7 @@ from .wrappers import (
     CondensitePITBoostingWrapper,
     SurjectorsWrapper,
     EXAONETabularWrapper,
+    EXAONETabularV15Wrapper,
     LimiXWrapper,
     MitraFinetuneWrapper,
     AshlarDressedWrapper,
@@ -255,6 +256,7 @@ MODELS = {
     "tabldm_v1": lambda: TabLDMWrapper(device="cuda:0"),
     "tabdptv1_3": lambda: TabDPTWrapper(n_ensembles=8),
     "exaonetabular": lambda: EXAONETabularWrapper(device="cuda:0"),
+    "exaonetabular_v1_5": lambda: EXAONETabularV15Wrapper(preset="base", device="cuda:0"),
     "limix2": lambda: LimiXWrapper(),
     "finetune_mitra2_steps_50": lambda: MitraFinetuneWrapper(
         checkpoint_dir=resolve_mitra2_checkpoint(),

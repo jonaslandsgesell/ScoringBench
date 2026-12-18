@@ -62,6 +62,7 @@ EXPECTED_FLAGS = {
     ("mitra_finetune_wrapper", "MitraFinetuneWrapper"): False,
     ("limix", "LimiXWrapper"): False,
     ("exaonetabular_wrapper", "EXAONETabularWrapper"): False,
+    ("exaonetabular_v1_5", "EXAONETabularV15Wrapper"): True,
     ("xgb_vector", "XGBVectorWrapper"): False,
     ("xgb_vector", "XGBQuantileVectorWrapper"): False,
     ("xgblss_wrapper", "XGBLSSWrapper"): True,
