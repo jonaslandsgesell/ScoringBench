@@ -5,7 +5,8 @@ import pytest
 from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
-from scoringbench.univariate.tail.metrics import calibration_errors, tail_calibration, twcrps, twcrps_smooth, var_es
+from scoringbench.univariate.tail.metrics import (calibration_errors, tail_calibration, tail_scores, twcrps, twcrps_smooth,
+                                                  var_es)
 from scoringbench.univariate.wrappers import DistributionPrediction
 
 
@@ -116,6 +117,9 @@ def test_crps_agrees_with_main_track():
     main = compute_scoring_rules(dist, y)
     nat = dist.native
     assert twcrps(nat.bin_edges, nat.probas, y, -np.inf).mean() == pytest.approx(main["crps"], rel=1e-9)
+    tail = tail_scores(dist, y, {"q99": np.full(40, 8.0), "cond": np.full(40, 8.0)}, 1.0, 1.0)
+    assert [k for k in tail if k.startswith("crts_")] == ["crts_alpha_1.01"]
+    assert tail["crts_alpha_1.01"].mean() == pytest.approx(main["crts_alpha_1.01"], rel=1e-9)
 
 
 def test_var_es_uniform():
@@ -155,4 +159,7 @@ def test_scoring_row_slices_equals_scoring_all_rows(head):
     parts = [tail_scores(_rows(dist, slice(s, s + 4)), y[s:s + 4],
                          {k: u[s:s + 4] for k, u in thr.items()}, 1.0, 0.7) for s in range(0, n, 4)]
     for k, v in whole.items():
-        np.testing.assert_allclose(np.concatenate([p[k] for p in parts]), v, rtol=1e-12, err_msg=k)
+        got = np.concatenate([p[k] for p in parts])
+        if k.startswith("crts_alpha_"):          # one mean per call, repeated per row
+            got, v = got.mean(), v.mean()
+        np.testing.assert_allclose(got, v, rtol=1e-12, err_msg=k)

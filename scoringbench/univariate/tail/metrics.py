@@ -13,8 +13,11 @@ scoring only the exceedances is improper (the forecaster's dilemma, Lerch et al.
 from __future__ import annotations
 
 import numpy as np
+import torch
 from scipy import stats
 from scipy.special import ndtr
+
+from ..metrics import compute_crts, pad_to_common_grid
 
 
 from ..wrappers import DistributionPrediction
@@ -202,11 +205,32 @@ def fz0_shift(y_train: np.ndarray) -> float:
     return max(0.0, -float(np.min(y_train))) + 0.1 * float(np.std(y_train))
 
 
+CRTS_ALPHA = 1.01   # closest to the log score of the main track's orders; alpha = 2 is the Brier/CRPS end
+
+
+def main_track_crts(nat, y: np.ndarray) -> dict[str, np.ndarray]:
+    """The main track's ``crts_alpha_1.01`` on the native view, with its padding; the mean repeated per row.
+
+    ``compute_crts`` returns one mean per call; repeating it per row lets the chunk means combine exactly.
+    """
+    probas = torch.tensor(nat.probas, dtype=torch.float64)
+    edges = torch.tensor(nat.bin_edges, dtype=torch.float64)
+    mids = torch.tensor(nat.bin_midpoints, dtype=torch.float64)
+    yt = torch.tensor(y, dtype=torch.float64)
+    probas, edges, _, shared, _, _ = pad_to_common_grid(probas, edges, mids, yt, edges.ndim == 1)
+    inner = edges[1:] if shared else edges[:, 1:]
+    y_bin = (torch.searchsorted(inner.contiguous(), yt) if shared
+             else torch.searchsorted(inner.contiguous(), yt[:, None]).squeeze(1)).clamp(0, probas.shape[1] - 1)
+    scores = compute_crts(torch.cumsum(probas, dim=-1), edges, yt, y_bin, shared, alphas=[CRTS_ALPHA])
+    return {k: np.full(len(y), v) for k, v in scores.items()}
+
+
 def tail_scores(dist: DistributionPrediction, y: np.ndarray, thresholds: dict[str, np.ndarray],
                 c: float, sigma: float) -> dict[str, np.ndarray]:
-    """Per-row scores: twcrps_<u> for every threshold, twcrps_q99_smooth, fz0, and the crps guardrail."""
+    """Per-row scores: twcrps_<u> for every threshold, twcrps_q99_smooth, fz0, crts_alpha_1.01, and crps."""
     nat = dist.native
     out = {f"twcrps_{name}": twcrps(nat.bin_edges, nat.probas, y, u) for name, u in thresholds.items()}
+    out.update(main_track_crts(nat, y))
     out["twcrps_q99_smooth"] = twcrps_smooth(nat.bin_edges, nat.probas, y, thresholds["q99"], sigma)
     out["crps"] = twcrps(nat.bin_edges, nat.probas, y, -np.inf)
     var, es = var_es(nat.bin_edges, nat.probas, FZ0_TAU)

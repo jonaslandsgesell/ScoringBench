@@ -57,6 +57,7 @@ All are proper, and each is computed on every test row. Lower is better.
 | `twcrps_q99_smooth` | threshold-weighted CRPS, weight Φ((z − u)/σ) at u = q0.99 | native |
 | `fz0` | FZ0 score of (VaR, ES) at τ = 0.99 | native |
 | `crps` | the main track's CRPS, as a bulk guardrail | native |
+| `crts_alpha_1.01` | the main track's CRTS at α = 1.01, unweighted | native (main track padding) |
 | `tailcal_occ_<u>`, `tailcal_ks_<u>` | tail calibration errors at u = q99, cond, max (not proper scores, see below) | native |
 
 **Threshold-weighted CRPS** (Gneiting & Ranjan, 2011):
@@ -70,6 +71,8 @@ Why the weight does not grow with z: a weight that grows into the tail, for exam
 **Smooth weight.** With the indicator weight, forecasts that agree above u cannot be told apart, whatever they do below u. Lerch et al. (2017, §2.4) therefore suggest a CDF-based weight such as w(z) = Φ((z − u)/σ). `twcrps_q99_smooth` uses it at u = q0.99, with σ = q0.99 − q0.95 of the training targets, a tail width in units of y. On each linear piece of F the integrand is a quadratic times Φ. Above u + 8σ the weight is 1 to within 10⁻¹⁵ and the indicator twCRPS is used; below u − 8σ the weight is dropped. In between, flat pieces use the closed-form antiderivative and steep, short pieces an 8-point Gauss–Legendre rule, because the closed form cancels badly for steep pieces. It matches numerical integration, also with narrow bins far from u, and reproduces `twcrps_q99` as σ → 0 (tested). The choice of σ is a convention; Allen (2023, §4.1) calls it "somewhat arbitrary".
 
 **Why there is no `twcrps_max`.** At u = max(y_train) about 50 of the 50 000 test rows lie above u. For the other rows the score is ∫_u^∞ (1 − F)² dz, which does not depend on y and is lower for a lighter tail. Lerch et al. (2017, §3.4) show the limit case: for a threshold above all outcomes, the scores "are solely determined by the respective tail probabilities, with the lighter tailed forecast distribution receiving the better score". In an earlier run this score was the only tail score without a significant omnibus test. The max threshold is kept for the calibration diagnostics, which ask the direct question: does the model put the right mass beyond its training range?
+
+**CRTS at α = 1.01.** The main track's continuous ranked Tsallis score, at its order closest to the log score (α = 2 is the CRPS). The integrand is about p^α/α, so it is close to linear in small CDF errors; the twCRPS and CRPS are quadratic in them. A test row outside the forecast's support costs 1/(α − 1) = 100 per unit length. It is not weighted. `compute_crts` returns one mean per call, so the column holds that mean on every row of a chunk.
 
 **FZ0 for (VaR, ES)** (Fissler & Ziegel, 2016; Patton, Ziegel & Chen, 2019). This scores two numbers, v = VaR_0.99 and e = ES_0.99 = E[Y | Y > v], not a density:
 
@@ -148,10 +151,11 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 | file | content |
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
-| `metrics.py` | `twcrps`, `twcrps_smooth`, `tail_calibration`, `calibration_errors`, `var_es`, `fz0`, `tail_scores` |
+| `metrics.py` | `twcrps`, `twcrps_smooth`, `tail_calibration`, `calibration_errors`, `var_es`, `fz0`, `main_track_crts`, `tail_scores` |
 | `calibration.py` | the tail calibration report (table and figure) |
 | `runner.py` | split, draws, thresholds, one prediction per model scored in chunks, resume |
 | `figures.py` | the two figures above (`python -m scoringbench.univariate.tail.figures`) |
+| `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, draw 0), then `plot --output_dir DIR` |
 | `tests/univariate/test_tail_metrics.py` | quadrature checks (indicator and smooth weight), agreement with `crps`, closed forms, calibration, row slicing |
 
 The track grew out of TailBench, a standalone benchmark of TabPFN v4 against v3.5 on the same datasets, which also has a synthetic suite with known tails; that suite is not ported here.
