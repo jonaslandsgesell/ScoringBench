@@ -1,4 +1,4 @@
-"""Tail calibration report (Allen, Koh, Segers & Ziegel 2025): a diagnostic, not a ranking.
+"""Pooled tail calibration report (Allen, Koh, Segers & Ziegel 2025); the per-draw errors are ranked by autorank.
 
 For each model, dataset and threshold u, pooled over the draws:
 

@@ -5,7 +5,7 @@ import pytest
 from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
-from scoringbench.univariate.tail.metrics import tail_calibration, twcrps, twcrps_smooth, var_es
+from scoringbench.univariate.tail.metrics import calibration_errors, tail_calibration, twcrps, twcrps_smooth, var_es
 from scoringbench.univariate.wrappers import DistributionPrediction
 
 
@@ -97,6 +97,14 @@ def test_tail_calibration():
     assert np.isnan(pit[0]) and pit[1] == pytest.approx(0.5) and pit[2] == 1.0
     sf, pit = tail_calibration(edges, probas[:1], np.array([12.0]), np.array([11.0]))   # no mass above u
     assert sf[0] == 0.0 and pit[0] == 1.0
+
+
+def test_calibration_errors():
+    occ, ks = calibration_errors(30, 30.0, np.linspace(0.01, 0.99, 30))
+    assert occ == 0.0 and ks < 0.05
+    assert calibration_errors(5, 0.0, [1.0] * 5) == (1.0, 1.0)          # no predicted mass above u
+    assert calibration_errors(40, 10.0, [0.5])[0] == pytest.approx(np.tanh(np.log(4) / 2))
+    assert np.isnan(calibration_errors(0, 3.0, [])[1])
 
 
 def test_crps_agrees_with_main_track():

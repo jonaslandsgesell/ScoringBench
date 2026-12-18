@@ -57,6 +57,7 @@ All are proper, and each is computed on every test row. Lower is better.
 | `twcrps_q99_smooth` | threshold-weighted CRPS, weight Φ((z − u)/σ) at u = q0.99 | native |
 | `fz0` | FZ0 score of (VaR, ES) at τ = 0.99 | native |
 | `crps` | the main track's CRPS, as a bulk guardrail | native |
+| `tailcal_occ_<u>`, `tailcal_ks_<u>` | tail calibration errors at u = q99, cond, max (not proper scores, see below) | native |
 
 **Threshold-weighted CRPS** (Gneiting & Ranjan, 2011):
 
@@ -91,11 +92,17 @@ Scores rank models; they do not say how a model is wrong in the tail. The track 
 - **Occurrence ratio** = (test rows above u) / Σ (1 − F(u)) over all test rows. 1 is calibrated. Above 1, the model predicts too few exceedances; infinite means it puts no mass above u at all.
 - **Severity**: for the rows above u, the excess PIT (F(y) − F(u)) / (1 − F(u)) should be uniform. The report gives its Kolmogorov–Smirnov distance from uniform. A forecast with no mass above u gets excess PIT 1.
 
-These are diagnostics, not a ranking: tail calibration "does not allow for comparison" of miscalibrated forecasts (Allen et al. 2025, §6). They are stored per draw in the JSON column `tail_calibration`, which the leaderboard does not rank, and reported with
+Each draw gives two calibration errors per threshold, which the leaderboard ranks like the main track's `amce`. Both are 0 when calibrated and lie in [0, 1]:
+- `tailcal_occ_<u>` = |O − E| / (O + E) = tanh(|log(O/E)| / 2), with O the observed and E the predicted number of exceedances. It is 1 for a model with no mass above u.
+- `tailcal_ks_<u>` = the KS distance of the excess PITs from uniform.
+
+They are NaN when fewer than 20 test rows lie above u. They are not proper scores: tail calibration "does not allow for comparison" of miscalibrated forecasts (Allen et al. 2025, §6), and the climatological forecast is calibrated too. Read their ranks next to twCRPS and FZ0, not instead of them. Calibration at u = max(y_train) is ranked, but no score is (see below).
+
+The raw counts and PITs are stored per draw in the JSON column `tail_calibration`. The pooled report
 
     python -m scoringbench.univariate.tail.calibration --output_dir output/output_tail_univariate_d1_n1000
 
-which writes `figures/tail_calibration.csv` and `figures/tail_calibration.png` (draws pooled per model and dataset).
+writes `figures/tail_calibration.csv` and `figures/tail_calibration.png` (draws pooled per model and dataset).
 
 ## Why it scores finite levels and not the tail index
 
@@ -141,7 +148,7 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 | file | content |
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
-| `metrics.py` | `twcrps`, `twcrps_smooth`, `tail_calibration`, `var_es`, `fz0`, `tail_scores` |
+| `metrics.py` | `twcrps`, `twcrps_smooth`, `tail_calibration`, `calibration_errors`, `var_es`, `fz0`, `tail_scores` |
 | `calibration.py` | the tail calibration report (table and figure) |
 | `runner.py` | split, draws, thresholds, one prediction per model scored in chunks, resume |
 | `figures.py` | the two figures above (`python -m scoringbench.univariate.tail.figures`) |

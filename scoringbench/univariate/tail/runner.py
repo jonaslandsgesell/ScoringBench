@@ -22,7 +22,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import KFold
 
 from . import config as tcfg
-from .metrics import fz0_shift, tail_calibration, tail_scores
+from .metrics import calibration_errors, fz0_shift, tail_calibration, tail_scores
 from ..cv import run_fold
 from ..datasets import load_dataset
 from ..discreteness import target_discreteness
@@ -59,6 +59,17 @@ def reference_u(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame) ->
     return fit(X_ctx, y_ctx).predict(X_test) + shift
 
 
+def tail_calibration_columns(cal: dict) -> dict[str, float]:
+    """tailcal_occ_<u> and tailcal_ks_<u> of one draw; NaN when fewer than MIN_EXCEEDANCES test rows lie above u."""
+    out = {}
+    for name, c in cal.items():
+        occ, ks = calibration_errors(c["n_exc"], c["expected"], c["pit"])
+        few = c["n_exc"] < tcfg.MIN_EXCEEDANCES
+        out[f"tailcal_occ_{name}"] = float("nan") if few else occ
+        out[f"tailcal_ks_{name}"] = float("nan") if few else ks
+    return out
+
+
 def smooth_sigma(y_ctx: np.ndarray) -> float:
     """Scale of the smooth weight: q0.99 - q0.95 of the training targets, a tail width in units of y."""
     q95, q99 = np.quantile(y_ctx, [0.95, 0.99])
@@ -92,7 +103,7 @@ def _rows(dist: DistributionPrediction, rows: slice) -> DistributionPrediction:
 
 def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, n_exc: dict[str, int],
                chunk: int) -> Callable:
-    """Scores twCRPS at the SCORED_THRESHOLDS; tail calibration at every threshold goes to a JSON column."""
+    """twCRPS at the SCORED_THRESHOLDS; tail calibration errors at every threshold, raw record as JSON."""
     def evaluate(model, X_test, y_test):
         t0 = time.perf_counter()
         dist = model.predict_distribution(X_test)
@@ -115,7 +126,8 @@ def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, n_exc:
                 for k in metrics:
                     if k.startswith(f"twcrps_{name}"):
                         metrics[k] = float("nan")
-        metrics["tail_calibration"] = json.dumps(cal)   # a string, so the leaderboard does not rank it
+        metrics.update(tail_calibration_columns(cal))
+        metrics["tail_calibration"] = json.dumps(cal)
         return metrics, predict_time
     return evaluate
 

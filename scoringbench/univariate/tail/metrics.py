@@ -13,6 +13,7 @@ scoring only the exceedances is improper (the forecaster's dilemma, Lerch et al.
 from __future__ import annotations
 
 import numpy as np
+from scipy import stats
 from scipy.special import ndtr
 
 
@@ -161,6 +162,17 @@ def tail_calibration(edges, probas, y: np.ndarray, u: np.ndarray) -> tuple[np.nd
     with np.errstate(invalid="ignore", divide="ignore"):
         pit = np.where(sf > 0, (Fy - Fu) / sf, 1.0)
     return sf, np.where(y > u, np.clip(pit, 0.0, 1.0), np.nan)
+
+
+def calibration_errors(n_exc: int, expected: float, pit) -> tuple[float, float]:
+    """Occurrence error |O - E| / (O + E) = tanh(|log(O / E)| / 2), and the KS distance of the excess PITs.
+
+    O is the number of test rows above u, E the predicted number. Both errors are 0 when calibrated; the
+    occurrence error is 1 for a forecast with no mass above u.
+    """
+    occ = abs(n_exc - expected) / (n_exc + expected) if n_exc + expected > 0 else 0.0
+    ks = float(stats.kstest(np.asarray(pit, dtype=float), "uniform").statistic) if len(pit) else float("nan")
+    return float(occ), ks
 
 
 def var_es(edges, probas, tau: float) -> tuple[np.ndarray, np.ndarray]:
