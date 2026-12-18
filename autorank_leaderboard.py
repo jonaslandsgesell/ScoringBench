@@ -198,6 +198,9 @@ def load_metric_matrix(root, metric, *, coverage_target: float | None = None):
     # Step 1: aggregate across folds → (dataset, model, avg_score)
     df_agg = df_metric.groupby(['dataset', 'model'])['score'].mean().reset_index()
     pivot = df_agg.pivot(index='dataset', columns='model', values='score')
+    # A dataset no model has a value for (e.g. a tail threshold with too few test
+    # exceedances) says nothing about any model's coverage.
+    pivot = pivot.dropna(how='all')
     
     # Step 2: Identify models with any data for this metric
     models_with_data = pivot.columns[pivot.notna().any()].tolist()
@@ -367,7 +370,8 @@ def rank_with_mean_std(df_long, hib=True, *, coverage_target: float | None = Non
         df_agg = df_long.groupby(['model', 'dataset'])['score'].mean().reset_index()
 
         # 2. STABILITY FILTER: Apply coverage thresholds (matching autorank approach)
-        pivot_temp = df_agg.pivot(index='dataset', columns='model', values='score')
+        # A dataset no model has a value for says nothing about coverage.
+        pivot_temp = df_agg.pivot(index='dataset', columns='model', values='score').dropna(how='all')
         total_datasets = len(pivot_temp)
         coverage_threshold = 0.90
         

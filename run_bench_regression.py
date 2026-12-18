@@ -13,6 +13,10 @@ Usage
     python run_bench_regression.py --output_dir my_results/
     python run_bench_regression.py --seed 0 --sample_size 1000
     python run_bench_regression.py --models my_model_v1   # only these MODELS keys
+
+Tail track (small training sets, one large fixed test set, tail scoring rules):
+    python run_bench_regression.py --track tailbench --context_size 1000
+    python run_bench_regression.py --track tailbench --lite   # 2 draws, 5000 test rows
 """
 
 import sys
@@ -33,6 +37,7 @@ from scoringbench.univariate.utils import set_seed
 # 👉 To add / remove / swap models, edit the MODELS dict in:
 #        scoringbench/univariate/models.py
 from scoringbench.univariate.models import MODELS
+from scoringbench.univariate.tail import config as tail_cfg
 
 
 # ---------------------------------------------------------------------------
@@ -41,6 +46,18 @@ from scoringbench.univariate.models import MODELS
 
 def parse_args():
     p = argparse.ArgumentParser(description="ScoringBench regression benchmark")
+    p.add_argument(
+        "--track", choices=["scoringbench", "tailbench"], default="scoringbench",
+        help="scoringbench: K-fold CV on subsamples, all scoring rules. tailbench: "
+             "small training contexts, a large fixed test set, tail scoring rules "
+             "(see scoringbench/univariate/tail/).",
+    )
+    p.add_argument("--context_size", type=int, default=tail_cfg.CONTEXT_SIZE,
+                   help="tailbench: training rows per draw")
+    p.add_argument("--n_draws", type=int, default=tail_cfg.N_DRAWS,
+                   help="tailbench: context draws per dataset (stored as fold)")
+    p.add_argument("--n_test", type=int, default=tail_cfg.N_TEST,
+                   help="tailbench: fixed test rows per dataset")
     p.add_argument(
         "--lite", action="store_true",
         help="2-fold CV — quick smoke test over all datasets",
@@ -55,8 +72,8 @@ def parse_args():
                    help="Number of repeated CV rounds (each uses a fresh resample)")
     p.add_argument(
         "--models", nargs="+", default=None,
-        help="Keys of MODELS to run (default: all). Results of other models in "
-             "--output_dir are left untouched.",
+        help="Keys of MODELS to run (default: all; tailbench: tail/config.py MODELS). "
+             "Results of other models in --output_dir are left untouched.",
     )
     p.add_argument(
         "--dataset_index", type=int, default=None,
@@ -66,9 +83,34 @@ def parse_args():
     return p.parse_args()
 
 
+def run_tail_track(args):
+    from scoringbench.univariate.tail.runner import run_tail_benchmark
+
+    names = args.models if args.models is not None else tail_cfg.MODELS
+    unknown = [m for m in names if m not in MODELS]
+    if unknown:
+        print(f"Error: unknown --models {unknown}; available: {sorted(MODELS)}")
+        sys.exit(1)
+    datasets = tail_cfg.DATASETS
+    if args.dataset_index is not None:
+        if not 0 <= args.dataset_index < len(datasets):
+            print(f"Error: --dataset_index {args.dataset_index} is out of range (0..{len(datasets) - 1})")
+            sys.exit(1)
+        datasets = [datasets[args.dataset_index]]
+    n_draws, n_test = (2, 5_000) if args.lite else (args.n_draws, args.n_test)
+    output_dir = (Path(args.output_dir) if args.output_dir else
+                  project_root / "output" / f"output_tail_univariate_d1_n{args.context_size}")
+    run_tail_benchmark(datasets, {m: MODELS[m] for m in names}, output_dir,
+                       context_size=args.context_size, n_draws=n_draws, n_test=n_test, seed=args.seed)
+
+
 if __name__ == "__main__":
     args = parse_args()
     set_seed(args.seed)
+
+    if args.track == "tailbench":
+        run_tail_track(args)
+        sys.exit(0)
 
     if args.models is not None:
         unknown = [m for m in args.models if m not in MODELS]

@@ -7,6 +7,7 @@ from .quantile_based import quantiles_to_distribution
 
 
 _SDK_VERSIONS = {"1.0": "1.0.1", "1.5": "1.5.1"}
+_PREDICT_CHUNK = 10_000
 
 
 class CausiloWrapper(ProbabilisticWrapper):
@@ -62,5 +63,10 @@ class CausiloWrapper(ProbabilisticWrapper):
         return self.model_.predict(X)
 
     def predict_distribution(self, X) -> DistributionPrediction:
-        quantiles = self.model_.predict(X, output_type="quantiles", quantiles=self._levels)
+        # Causilo 1.5 hits a CUDA illegal memory access on some datasets when one call has 50 000 rows.
+        rows = X.iloc if hasattr(X, "iloc") else X
+        quantiles = np.concatenate([
+            self.model_.predict(rows[s:s + _PREDICT_CHUNK], output_type="quantiles", quantiles=self._levels)
+            for s in range(0, len(X), _PREDICT_CHUNK)
+        ])
         return quantiles_to_distribution(quantiles, self._levels, train_range=self._y_train_range)

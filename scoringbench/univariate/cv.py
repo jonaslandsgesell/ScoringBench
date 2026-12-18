@@ -41,8 +41,12 @@ def run_fold(
     model_factories: dict[str, Callable],
     seed: int,
     score_density: bool = True,
+    evaluate: Callable | None = None,
 ) -> dict:
     """Fit and evaluate every model on one fold.
+
+    ``evaluate(model, X_test, y_test) -> (metrics, predict_time)`` replaces the default
+    ``predict_distribution`` + :func:`compute_metrics` step; the tail track uses it to score its own rules.
 
     ``score_density`` (a dataset-level property computed once on the full target;
     see :mod:`scoringbench.univariate.discreteness`) gates the density-based
@@ -139,34 +143,37 @@ def run_fold(
             fit_time = time.perf_counter() - t0
 
             t1 = time.perf_counter()
-            try:
-                dist = model.predict_distribution(Xte)
-                predict_time = time.perf_counter() - t1
-                metrics = compute_metrics(dist, y_test_np, score_density=score_density)
-            except NotImplementedError:
-                # predict_distribution bailed out; the fallback point predict is
-                # the real inference work, so time THAT (the aborted call above
-                # raised before doing anything, so nothing is double-counted).
-                t1 = time.perf_counter()
-                y_pred = model.predict(Xte)
-                predict_time = time.perf_counter() - t1
-                metrics = compute_point_metrics(y_test_np, y_pred)
-                for key in (
-                    "crps", "sharpness",
-                    "coverage_90", "interval_score_90",
-                    "coverage_95", "interval_score_95",
-                    "cde_loss",
-                    "wcrps_left", "wcrps_right", "wcrps_center",
-                    *[f"energy_score_beta_{b}" for b in ENERGY_BETAS],
-                    *[f"dpd_beta_{b}" for b in DPD_BETAS],
-                    *[f"crts_alpha_{a}" for a in CRTS_ALPHAS],
-                ):
-                    metrics[key] = None
+            if evaluate is not None:
+                metrics, predict_time = evaluate(model, Xte, y_test_np)
+            else:
+                try:
+                    dist = model.predict_distribution(Xte)
+                    predict_time = time.perf_counter() - t1
+                    metrics = compute_metrics(dist, y_test_np, score_density=score_density)
+                except NotImplementedError:
+                    # predict_distribution bailed out; the fallback point predict is
+                    # the real inference work, so time THAT (the aborted call above
+                    # raised before doing anything, so nothing is double-counted).
+                    t1 = time.perf_counter()
+                    y_pred = model.predict(Xte)
+                    predict_time = time.perf_counter() - t1
+                    metrics = compute_point_metrics(y_test_np, y_pred)
+                    for key in (
+                        "crps", "sharpness",
+                        "coverage_90", "interval_score_90",
+                        "coverage_95", "interval_score_95",
+                        "cde_loss",
+                        "wcrps_left", "wcrps_right", "wcrps_center",
+                        *[f"energy_score_beta_{b}" for b in ENERGY_BETAS],
+                        *[f"dpd_beta_{b}" for b in DPD_BETAS],
+                        *[f"crts_alpha_{a}" for a in CRTS_ALPHAS],
+                    ):
+                        metrics[key] = None
 
             # Discrete / lattice target: density rules are not proper -> emit
             # None uniformly so the parquet column exists and downstream ranking
             # drops this dataset from the density leaderboards only.
-            if not score_density:
+            if not score_density and evaluate is None:
                 for key in (*DENSITY_BASED_KEYS, *PIT_KEYS):
                     metrics[key] = None
             metrics["discrete_y"] = not score_density
@@ -181,8 +188,8 @@ def run_fold(
                 torch.cuda.empty_cache()
 
             # Convert numpy types to native Python types for JSON serialization
-            metrics_display = {k: float(v) if v is not None else None 
-                              for k, v in metrics.items()}
+            metrics_display = {k: float(v) if v is not None else None
+                              for k, v in metrics.items() if not isinstance(v, str)}
             print(f"    [{name}] {json.dumps(metrics_display, indent=2)}")
             fold_results[name] = metrics
             

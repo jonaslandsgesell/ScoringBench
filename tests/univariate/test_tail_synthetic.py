@@ -1,0 +1,165 @@
+"""Tail track on synthetic data with a known conditional law: the true law must win on every tail score.
+
+Ported from TailBench's self-check. y = 2 x1 + x2^2 + exp(0.4 x3) eps. The true quantiles compete with
+two wrong forecasts that agree with it up to q0.9:
+- too light: the tail above q0.9 shrunk by 0.6;
+- cry wolf: P(Y > u) inflated 5x, the law above u kept (Lerch et al. 2017).
+Measured paired z at 50 000 test rows: cry wolf 16-69; too light 3.6-8.5, but only 2.0-3.8 for the
+indicator twCRPS at q0.99, the least powerful score against a too-light tail.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy import stats
+
+from scoringbench.univariate.tail.metrics import fz0_shift, tail_calibration, tail_scores
+from scoringbench.univariate.tail.runner import reference_u, smooth_sigma
+from scoringbench.univariate.wrappers import DistributionPrediction
+
+FAMILIES = {"lognormal": stats.lognorm(s=1.0), "gpd_0.5": stats.genpareto(c=0.5)}
+LEVELS = np.r_[1e-6, 1e-5, 1e-4, 1e-3, 5e-3, np.linspace(0.01, 0.99, 99), 0.995, 0.999, 1 - 1e-4, 1 - 1e-5, 1 - 1e-6]
+N_CTX, N_TEST = 1000, 50_000
+MIN_Z = {**{("cry wolf q99", c): 10 for c in ("twcrps_q99", "twcrps_q99_smooth", "fz0")},
+         ("cry wolf cond", "twcrps_cond"): 10, ("too light", "twcrps_q99"): 1.5,
+         **{("too light", c): 3 for c in ("twcrps_q99_smooth", "twcrps_cond", "fz0")}}
+
+
+def _data(eps, n, seed):
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, 5))
+    mu, sg = 2 * X[:, 0] + X[:, 1] ** 2, np.exp(0.4 * X[:, 2])
+    return pd.DataFrame(X, columns=[f"x{i}" for i in range(5)]), mu + sg * eps.rvs(size=n, random_state=rng), mu, sg
+
+
+def _too_light(eps, mu, sg):
+    q, q90 = mu[:, None] + sg[:, None] * eps.ppf(LEVELS), mu[:, None] + sg[:, None] * eps.ppf(0.9)
+    return np.where(LEVELS > 0.9, q90 + 0.6 * (q - q90), q)
+
+
+def _cry_wolf(eps, mu, sg, u):
+    """(1 - w) F + w F(. | Y > u), with w chosen so that P(Y > u) is 5x the true one (capped below 1)."""
+    p = np.clip(1 - eps.cdf((u - mu) / sg), 1e-12, 1 - 1e-12)[:, None]
+    w = np.clip(4 * p / (1 - p), 0, 1 - 1e-9)
+    Fu = 1 - p
+    L = LEVELS[None, :]
+    F = np.where(L <= (1 - w) * Fu, L / (1 - w), (L + w * Fu / p) / ((1 - w) + w / p))
+    return mu[:, None] + sg[:, None] * eps.ppf(np.clip(F, 1e-15, 1 - 1e-15))
+
+
+@pytest.fixture(scope="module", params=list(FAMILIES))
+def case(request):
+    eps = FAMILIES[request.param]
+    X_ctx, y_ctx, _, _ = _data(eps, N_CTX, 1)
+    X, y, mu, sg = _data(eps, N_TEST, 2)
+    u = {"q99": np.full(N_TEST, np.quantile(y_ctx, 0.99)), "cond": reference_u(X_ctx, y_ctx, X)}
+    tr = (float(y_ctx.min()), float(y_ctx.max()))
+
+    def dist(Q):
+        return DistributionPrediction.from_multi_quantile(np.sort(Q, axis=1), LEVELS, train_range=tr)
+    truth = dist(mu[:, None] + sg[:, None] * eps.ppf(LEVELS))
+    wrong = {"too light": dist(_too_light(eps, mu, sg)),
+             "cry wolf q99": dist(_cry_wolf(eps, mu, sg, u["q99"])),
+             "cry wolf cond": dist(_cry_wolf(eps, mu, sg, u["cond"]))}
+    score = lambda d: tail_scores(d, y, u, fz0_shift(y_ctx), smooth_sigma(y_ctx))
+    return {"y": y, "u": u, "truth": truth, "wrong": wrong,
+            "s_truth": score(truth), "s_wrong": {k: score(d) for k, d in wrong.items()}}
+
+
+@pytest.mark.parametrize("wrong, cols", [
+    ("too light", ["twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0"]),
+    ("cry wolf q99", ["twcrps_q99", "twcrps_q99_smooth", "fz0"]),
+    ("cry wolf cond", ["twcrps_cond"]),
+])
+def test_truth_wins_every_tail_score(case, wrong, cols):
+    for col in cols:
+        d = case["s_wrong"][wrong][col] - case["s_truth"][col]
+        z = d.mean() / (d.std(ddof=1) / np.sqrt(len(d)))
+        assert z > MIN_Z[wrong, col], f"{wrong} vs truth on {col}: paired z = {z:.1f}"
+
+
+def test_tail_calibration_separates_the_forecasts(case):
+    """Occurrence ratio near 1 for the truth, above 1 when too light, below 1 when crying wolf."""
+    y = case["y"]
+
+    def ratio(d, u):
+        sf, pit = tail_calibration(d.native.bin_edges, d.native.probas, y, u)
+        return (y > u).sum() / sf.sum(), pit[~np.isnan(pit)]
+    for name in ("q99", "cond"):
+        u = case["u"][name]
+        r, pit = ratio(case["truth"], u)
+        assert 0.85 < r < 1.15, (name, r)
+        assert stats.kstest(pit, "uniform").pvalue > 1e-3, name
+        assert ratio(case["wrong"]["too light"], u)[0] > 1.15, name
+        assert ratio(case["wrong"][f"cry wolf {name}"], u)[0] < 0.5, name
+
+
+def test_cond_threshold_is_calibrated(case):
+    """The cross-fitted u(x) is exceeded by about 5% of the test rows."""
+    assert 0.035 < (case["y"] > case["u"]["cond"]).mean() < 0.065
+
+
+def test_quantile_representation_reproduces_the_gaussian_crps():
+    """The quantile-to-distribution conversion the scores read is accurate: CRPS against the closed form."""
+    rng = np.random.default_rng(3)
+    mu, sg = rng.normal(size=2000), np.exp(rng.normal(size=2000) * 0.3)
+    y = mu + sg * rng.normal(size=2000)
+    d = DistributionPrediction.from_multi_quantile(mu[:, None] + sg[:, None] * stats.norm.ppf(LEVELS), LEVELS,
+                                                   train_range=(y.min(), y.max()))
+    z = (y - mu) / sg
+    crps = sg * (z * (2 * stats.norm.cdf(z) - 1) + 2 * stats.norm.pdf(z) - 1 / np.sqrt(np.pi))
+    got = tail_scores(d, y, {"q99": np.full(len(y), 2.0)}, 1.0, 0.5)["crps"]
+    assert got.mean() == pytest.approx(crps.mean(), rel=1e-3)
+
+
+def test_filtering_to_exceedances_rewards_crying_wolf(case):
+    """Why every test row is scored: CRPS on the rows above u alone prefers the cry-wolf forecast
+    (the forecaster's dilemma), while twCRPS on all rows prefers the truth."""
+    from scoringbench.univariate.tail.metrics import twcrps
+    y, u = case["y"], case["u"]["q99"]
+    above = y > u
+
+    def crps_above(d):
+        return twcrps(d.native.bin_edges, d.native.probas, y, -np.inf)[above].mean()
+    assert crps_above(case["wrong"]["cry wolf q99"]) < crps_above(case["truth"])
+    assert case["s_wrong"]["cry wolf q99"]["twcrps_q99"].mean() > case["s_truth"]["twcrps_q99"].mean()
+
+
+class _Known:
+    """A wrapper that returns the true conditional quantiles of the synthetic law (or a too-light tail)."""
+
+    def __init__(self, eps, light: bool):
+        self.eps, self.light = eps, light
+
+    def fit(self, X, y):
+        self._train_range = (float(np.min(y)), float(np.max(y)))
+        return self
+
+    def predict_distribution(self, X):
+        mu, sg = 2 * X["x0"].to_numpy() + X["x1"].to_numpy() ** 2, np.exp(0.4 * X["x2"].to_numpy())
+        Q = _too_light(self.eps, mu, sg) if self.light else mu[:, None] + sg[:, None] * self.eps.ppf(LEVELS)
+        return DistributionPrediction.from_multi_quantile(Q, LEVELS, train_range=self._train_range)
+
+
+def test_pipeline_end_to_end(tmp_path, monkeypatch):
+    """run_tail_benchmark on synthetic data: the stored columns, the calibration record, resume."""
+    import json
+
+    from scoringbench.univariate.tail import runner
+    eps = FAMILIES["lognormal"]
+    X, y, _, _ = _data(eps, 30_000, 4)
+    monkeypatch.setattr(runner, "load_tail_dataset", lambda ds: (X, pd.Series(y)))
+    models = {"truth": lambda: _Known(eps, False), "light": lambda: _Known(eps, True)}
+    run = lambda: runner.run_tail_benchmark([{"name": "syn"}], models, tmp_path, context_size=1000, n_draws=2,
+                                            n_test=10_000, seed=0)
+    run()
+    df = {m: pd.read_parquet(tmp_path / "raw" / m / "syn.parquet") for m in models}
+    for m, d in df.items():
+        assert sorted(d["fold"]) == [0, 1] and ("error" not in d or d["error"].isna().all()), m
+        assert {"twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0", "crps"} <= set(d.columns), m
+        assert "twcrps_max" not in d.columns
+        cal = json.loads(d["tail_calibration"].iloc[0])
+        assert set(cal) == {"q99", "max", "cond"} and all(len(c["pit"]) == c["n_exc"] for c in cal.values())
+    assert (df["light"]["twcrps_q99_smooth"] > df["truth"]["twcrps_q99_smooth"]).all()
+    run()                                                       # resume: nothing is scored again
+    assert len(pd.read_parquet(tmp_path / "raw" / "truth" / "syn.parquet")) == 2

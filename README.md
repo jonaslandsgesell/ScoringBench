@@ -67,6 +67,22 @@ for the full documentation: dataset sources (`--source`), the synthetic
 randomized R-vine generator for synthetic data and its reproducibility guarantees, output
 directory layout, and how to analyze results.
 
+## Tail track (TailBench)
+
+The tail track scores univariate models on their upper tail. Each model gets a
+small training context (default n = 1,000) and is tested on 50,000 held-out rows,
+which go well past the training maximum. The scores are threshold-weighted CRPS
+and the FZ0 score for (VaR, ES) at τ = 0.99. The datasets
+are 8 large OpenML regression sets, and a small set of models runs by default.
+
+```bash
+python run_bench_regression.py --track tailbench          # writes output/output_tail_univariate_d1_n1000
+python autorank_leaderboard.py --output_dir output/output_tail_univariate_d1_n1000
+```
+
+See [`scoringbench/univariate/tail/README.md`](scoringbench/univariate/tail/README.md)
+for the motivation, design, scoring rules, literature and results.
+
 ## Tests
 
 Run the test suite with:

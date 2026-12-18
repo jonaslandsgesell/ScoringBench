@@ -167,3 +167,26 @@ def test_main_renames_coverage_outputs_but_reads_raw_columns(tmp_path, monkeypat
     assert not list(dest.glob("*_amce.*"))
     for path, content in before.items():
         assert path.read_bytes() == content
+
+
+def test_dataset_without_any_value_does_not_count_against_coverage(tmp_path):
+    """A metric that is NaN for every model on one dataset (e.g. a sparse tail threshold) keeps all models."""
+    for model, value in {"a": 1.0, "b": 2.0}.items():
+        pd.DataFrame([
+            {"dataset": f"d{dataset}", "fold": 0, "twcrps_max": float("nan") if dataset == 0 else value}
+            for dataset in range(5)
+        ]).to_parquet(tmp_path / f"{model}.parquet", index=False)
+    matrix, models = load_metric_matrix(tmp_path, "twcrps_max")
+    assert sorted(models) == ["a", "b"]
+    assert sorted(matrix.index) == ["d1", "d2", "d3", "d4"]
+
+
+def test_mean_std_ranking_ignores_dataset_without_any_value():
+    raw = pd.DataFrame([
+        {"dataset": dataset, "model": model, "fold": 0, "score": float("nan") if dataset == 0 else value}
+        for dataset in range(5)
+        for model, value in [("low", 1.0), ("high", 2.0)]
+    ])
+    ranked = rank_with_mean_std(raw, hib=False)
+    assert ranked["model"].tolist() == ["low", "high"]
+    assert ranked["n_datasets"].tolist() == [4, 4]
