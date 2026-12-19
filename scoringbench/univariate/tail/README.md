@@ -14,7 +14,7 @@ bash scripts/fetch_tail_zero_inflated.sh                           # once: build
 python autorank_leaderboard.py --output_dir output/output_tail_univariate_d1_n1000
 ```
 
-Results go to `output/output_tail_univariate_d1_n{n}/raw/{model}/{dataset}.parquet`, one row per (model, draw), with the draw index in `fold`. This is the main track's layout, so `autorank_leaderboard.py` ranks every tail score as it ranks the main-track scores. Lower is better for every score; higher is better for the rank diagnostics `gini` and `cpa`.
+Results go to `output/output_tail_univariate_d1_n{n}/raw/{model}/{dataset}.parquet`, one row per (model, draw), with the draw index in `fold`. This is the main track's layout, so `autorank_leaderboard.py` ranks every tail score as it ranks the main-track scores. Lower is better for every column.
 
 ![How the tail track works: small training sets, a large fixed test set, tail events beyond the training range](figures/how_it_works.png)
 
@@ -61,7 +61,7 @@ Each is computed on every test row. The scores are proper (or, for the mean, str
 | `crps` | the main track's CRPS, as a bulk guardrail | native |
 | `crts_alpha_1.01` | the main track's CRTS at α = 1.01, unweighted | native (main track padding) |
 | `tweedie_p0`, `tweedie_p1.2`, `tweedie_p1.5`, `tweedie_p1.8` | Tweedie deviance of the predicted mean (scoring function for the mean, see below) | the wrapper's `mean` |
-| `gini`, `cpa` | Gini score and coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions; higher is better) | the wrapper's `mean` |
+| `one_minus_gini`, `one_minus_cpa` | 1 − Gini score and 1 − coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions) | the wrapper's `mean` |
 | `tailcal_occ_<u>`, `tailcal_ks_<u>` | tail calibration errors at u = q99, cond, max (not proper scores, see below) | native |
 
 **Threshold-weighted CRPS** (Gneiting & Ranjan, 2011):
@@ -117,13 +117,13 @@ Pricing and reserving use the mean of the forecast, not the full distribution. T
 
 and d_0(y, μ) = (y − μ)² for p = 0. It is a Bregman score, so it is strictly consistent for the mean: the true conditional mean has the lowest expected score, for every p (Gneiting, 2011). The track reports p = 0, 1.2, 1.5, 1.8. Powers 1 < p < 2 are the compound Poisson–Gamma family: they allow y = 0, so they fit the zero-inflated claim datasets. A larger p puts less weight on errors at large μ. These powers need y ≥ 0 and μ > 0: they are NaN on a dataset with a negative target, and μ is floored at 10⁻³ · mean(|y_train|). `tweedie_p0` is defined on every dataset. Tested against `sklearn.metrics.mean_tweedie_deviance`.
 
-**Gini score (diagnostic, not a scoring function).** The normalized area between the cumulative accuracy profile (CAP) of μ and the diagonal, divided by the same area for the order of y itself (Wüthrich, 2023; Brauer & Wüthrich, 2025, eq. 3.13). Sort the test rows by μ in decreasing order and set C_i = Σ_{j≤i} y_[j] / Σ y. The area is the trapezoid area under C minus 1/2. Ties in μ take the mean of the best and the worst order of y inside the tie (Brauer & Wüthrich, 2025, eq. 3.11); they show that aggregating tied rows favors coarse models. 1 is the order of y, 0 a constant prediction. Needs y ≥ 0. Equivalent form (tested): Gini = cov(y, rank(μ)) / cov(y, rank(y)), with mid-ranks; for binary y it is 2·AUC − 1.
+**Gini score (diagnostic, not a scoring function).** The normalized area between the cumulative accuracy profile (CAP) of μ and the diagonal, divided by the same area for the order of y itself (Wüthrich, 2023; Brauer & Wüthrich, 2025, eq. 3.13). Sort the test rows by μ in decreasing order and set C_i = Σ_{j≤i} y_[j] / Σ y. The area is the trapezoid area under C minus 1/2. Ties in μ take the mean of the best and the worst order of y inside the tie (Brauer & Wüthrich, 2025, eq. 3.11); they show that aggregating tied rows favors coarse models. 1 is the order of y, 0 a constant prediction. Stored as `one_minus_gini`, so 0 is best. Needs y ≥ 0. Equivalent form (tested): Gini = cov(y, rank(μ)) / cov(y, rank(y)), with mid-ranks; for binary y it is 2·AUC − 1.
 
 **Coefficient of predictive ability, CPA (diagnostic, not a scoring function).** Gneiting & Walz (2022), Theorem 2:
 
     CPA = ½ ( cov(cl(y), rank(μ)) / cov(cl(y), rank(y)) + 1 ),
 
-with mid-ranks and cl(y) the index of y among its sorted unique values. CPA is the area under the universal ROC curve: a weighted mean of the AUCs of all binary problems {y ≥ z}. It equals the AUC for binary y and (Spearman ρ + 1)/2 without ties. 1/2 is a constant prediction. The tests check the binary AUC, Spearman, the pairwise form (their Theorem 1) and their Table 1 Gaussian values 0.893, 0.741, 0.596.
+with mid-ranks and cl(y) the index of y among its sorted unique values. CPA is the area under the universal ROC curve: a weighted mean of the AUCs of all binary problems {y ≥ z}. It equals the AUC for binary y and (Spearman ρ + 1)/2 without ties. 1/2 is a constant prediction. Stored as `one_minus_cpa`, so 0 is best. The tests check the binary AUC, Spearman, the pairwise form (their Theorem 1) and their Table 1 Gaussian values 0.893, 0.741, 0.596.
 
 **Why Gini and CPA are not scores.** Both depend only on the order of μ: any strictly increasing transform of μ leaves them unchanged, so a mean that is 10 times too low scores the same as the true mean. Wüthrich (2023) shows that the Gini index is not strictly consistent in general, so maximizing it can select the wrong model. It becomes strictly consistent only among auto-calibrated models, μ = E[Y | μ]. They are reported to show how well a model orders the risks; the Tweedie deviance decides which mean is better.
 
@@ -131,7 +131,7 @@ with mid-ranks and cl(y) the index of y among its sorted unique values. CPA is t
 
 Scores rank models; they do not say how a model is wrong in the tail. The track therefore also records the two tail calibration diagnostics of Allen, Koh, Segers & Ziegel (2025), at u = q0.99, u(x) and max(y_train):
 - **Occurrence ratio** = (test rows above u) / Σ (1 − F(u)) over all test rows. 1 is calibrated. Above 1, the model predicts too few exceedances; infinite means it puts no mass above u at all.
-- **Severity**: for the rows above u, the excess PIT (F(y) − F(u)) / (1 − F(u)) should be uniform. The report gives its Kolmogorov–Smirnov distance from uniform. A forecast with no mass above u gets excess PIT 1.
+- **Severity**: for the rows above u, the excess PIT (F(y) − F(u)) / (1 − F(u)) should be uniform; its Kolmogorov–Smirnov distance from uniform measures the error. A forecast with no mass above u gets excess PIT 1.
 
 Each draw gives two calibration errors per threshold, which the leaderboard ranks like the main track's `amce`. Both are 0 when calibrated and lie in [0, 1]:
 - `tailcal_occ_<u>` = |O − E| / (O + E) = tanh(|log(O/E)| / 2), with O the observed and E the predicted number of exceedances. It is 1 for a model with no mass above u.
@@ -139,11 +139,7 @@ Each draw gives two calibration errors per threshold, which the leaderboard rank
 
 They are NaN when fewer than 20 test rows lie above u. They are not proper scores: tail calibration "does not allow for comparison" of miscalibrated forecasts (Allen et al. 2025, §6), and the climatological forecast is calibrated too. Read their ranks next to twCRPS and FZ0, not instead of them. Calibration at u = max(y_train) is ranked, but no score is (see below).
 
-The raw counts and PITs are stored per draw in the JSON column `tail_calibration`. The pooled report
-
-    python -m scoringbench.univariate.tail.calibration --output_dir output/output_tail_univariate_d1_n1000
-
-writes `figures/tail_calibration.csv` and `figures/tail_calibration.png` (draws pooled per model and dataset).
+`autorank_leaderboard.py` ranks them like the scores.
 
 ## Why it scores finite levels and not the tail index
 
@@ -195,7 +191,6 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
 | `metrics.py` | `twcrps`, `twcrps_smooth`, `tail_calibration`, `calibration_errors`, `var_es`, `fz0`, `main_track_crts`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
-| `calibration.py` | the tail calibration report (table and figure) |
 | `runner.py` | split, draws, thresholds, one prediction per model scored in chunks, resume |
 | `figures.py` | the three figures above (`python -m scoringbench.univariate.tail.figures`) |
 | `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, draw 0), then `plot --output_dir DIR` |

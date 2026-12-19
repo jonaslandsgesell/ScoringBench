@@ -248,5 +248,5 @@ def test_gini_and_cpa_are_rank_diagnostics():
 def test_mean_scores_negative_targets():
     y = np.array([-1.0, 0.0, 2.0, 3.0])
     out = mean_scores(y, np.array([0.0, 0.5, 1.5, 2.0]), mu_floor=1e-3)
-    assert np.isnan(out["tweedie_p1.5"]) and np.isnan(out["gini"])
-    assert np.isfinite(out["tweedie_p0"]) and np.isfinite(out["cpa"])
+    assert np.isnan(out["tweedie_p1.5"]) and np.isnan(out["one_minus_gini"])
+    assert np.isfinite(out["tweedie_p0"]) and np.isfinite(out["one_minus_cpa"])

@@ -143,7 +143,6 @@ class _Known:
 
 def test_pipeline_end_to_end(tmp_path, monkeypatch):
     """run_tail_benchmark on synthetic data: the stored columns, the calibration record, resume."""
-    import json
 
     from scoringbench.univariate.tail import runner
     eps = FAMILIES["lognormal"]
@@ -156,14 +155,12 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     df = {m: pd.read_parquet(tmp_path / "raw" / m / "syn.parquet") for m in models}
     for m, d in df.items():
         assert sorted(d["fold"]) == [0, 1] and ("error" not in d or d["error"].isna().all()), m
-        assert {"twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0", "crps", "tweedie_p0", "tweedie_p1.5", "gini",
-                "cpa"} <= set(d.columns), m
-        assert "twcrps_max" not in d.columns
+        assert {"twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0", "crps", "tweedie_p0", "tweedie_p1.5",
+                "one_minus_gini", "one_minus_cpa"} <= set(d.columns), m
+        assert "twcrps_max" not in d.columns and "tail_calibration" not in d.columns
         for t in ("q99", "max", "cond"):
             v = d[[f"tailcal_occ_{t}", f"tailcal_ks_{t}"]].to_numpy()
             assert (np.isnan(v) | ((v >= 0) & (v <= 1))).all(), (m, t)
-        cal = json.loads(d["tail_calibration"].iloc[0])
-        assert set(cal) == {"q99", "max", "cond"} and all(len(c["pit"]) == c["n_exc"] for c in cal.values())
     assert (df["light"]["twcrps_q99_smooth"] > df["truth"]["twcrps_q99_smooth"]).all()
     run()                                                       # resume: nothing is scored again
     assert len(pd.read_parquet(tmp_path / "raw" / "truth" / "syn.parquet")) == 2

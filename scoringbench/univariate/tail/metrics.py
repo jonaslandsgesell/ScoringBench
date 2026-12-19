@@ -12,8 +12,9 @@ scoring only the exceedances is improper (the forecaster's dilemma, Lerch et al.
 On the predicted mean only (:func:`mean_scores`):
 
 * ``tweedie_p<p>``: Tweedie deviance, a Bregman score and so strictly consistent for the mean (Gneiting 2011).
-* ``gini`` and ``cpa``: rank diagnostics, NOT scoring functions; a monotone transform of the mean leaves them
-  unchanged, so they ignore calibration (Wüthrich 2023). Higher is better.
+* ``one_minus_gini`` and ``one_minus_cpa``: rank diagnostics, NOT scoring functions; a monotone transform of
+  the mean leaves them unchanged, so they ignore calibration (Wüthrich 2023). Stored as 1 - value, so lower is
+  better, like every other column.
 """
 
 from __future__ import annotations
@@ -285,7 +286,7 @@ def cpa(y: np.ndarray, mu: np.ndarray) -> float:
 
 
 def mean_scores(y: np.ndarray, mu: np.ndarray, mu_floor: float) -> dict[str, float]:
-    """Tweedie deviances, Gini and CPA of the predicted mean over all test rows.
+    """Tweedie deviances, 1 - Gini and 1 - CPA of the predicted mean over all test rows.
 
     For 1 < p < 2 the mean is floored at ``mu_floor`` > 0, as the deviance needs mu > 0. Those powers and
     the Gini are NaN when a target is negative.
@@ -296,6 +297,6 @@ def mean_scores(y: np.ndarray, mu: np.ndarray, mu_floor: float) -> dict[str, flo
         ok = p == 0 or nonneg
         out[f"tweedie_p{p:g}"] = (float(tweedie_deviance(y, np.maximum(mu, mu_floor) if p else mu, p).mean())
                                   if ok else float("nan"))
-    out["gini"] = gini(y, mu) if nonneg else float("nan")
-    out["cpa"] = cpa(y, mu)
+    out["one_minus_gini"] = 1 - gini(y, mu) if nonneg else float("nan")
+    out["one_minus_cpa"] = 1 - cpa(y, mu)
     return out

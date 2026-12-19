@@ -11,7 +11,6 @@ show, so the scores test what a model predicts past its data.
 from __future__ import annotations
 
 import dataclasses
-import json
 import time
 from pathlib import Path
 from typing import Callable
@@ -103,7 +102,7 @@ def _rows(dist: DistributionPrediction, rows: slice) -> DistributionPrediction:
 
 def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, mu_floor: float, n_exc: dict[str, int],
                chunk: int) -> Callable:
-    """twCRPS at the SCORED_THRESHOLDS; mean scores; tail calibration errors at every threshold, raw record as JSON."""
+    """twCRPS at the SCORED_THRESHOLDS; mean scores; tail calibration errors at every threshold."""
     def evaluate(model, X_test, y_test):
         t0 = time.perf_counter()
         dist = model.predict_distribution(X_test)
@@ -119,7 +118,7 @@ def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, mu_flo
             for k, u in thresholds.items():
                 sf, pit = tail_calibration(nat.bin_edges, nat.probas, y_test[rows], u[rows])
                 cal[k]["expected"] += float(sf.sum())
-                cal[k]["pit"] += np.round(pit[~np.isnan(pit)], 5).tolist()
+                cal[k]["pit"] += pit[~np.isnan(pit)].tolist()
         metrics = {k: float(np.mean(np.concatenate([p[k] for p in parts]))) for k in parts[0]}
         for name in tcfg.SCORED_THRESHOLDS:
             if n_exc[name] < tcfg.MIN_EXCEEDANCES:   # too few test rows above u to tell models apart
@@ -128,7 +127,6 @@ def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, mu_flo
                         metrics[k] = float("nan")
         metrics.update(mean_scores(y_test, np.asarray(dist.mean, dtype=float), mu_floor))
         metrics.update(tail_calibration_columns(cal))
-        metrics["tail_calibration"] = json.dumps(cal)
         return metrics, predict_time
     return evaluate
 
