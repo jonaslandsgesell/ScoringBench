@@ -3,17 +3,18 @@
 The main ScoringBench track scores the whole predictive distribution. This track asks one narrower question: **given n training rows, does a model predict tail events beyond what those rows can show, at levels where the test set can check the answer?**
 
 ```bash
-# all 8 tail datasets, the default model line-up (config.MODELS), n = 1000 training rows, 10 draws
+# all 13 tail datasets, the default model line-up (config.MODELS), n = 1000 training rows, 10 draws
 python run_bench_regression.py --track tailbench --context_size 1000
 python run_bench_regression.py --track tailbench --lite            # 2 draws, 5 000 test rows
 python run_bench_regression.py --track tailbench --models tabpfn_v3_5 catboost_quantile
-sbatch --array=0-7 run_benchmark_tail.sbatch                       # one SLURM task per dataset
+sbatch --array=0-12 run_benchmark_tail.sbatch                      # one SLURM task per dataset
+bash scripts/fetch_tail_zero_inflated.sh                           # once: builds datasets 8 to 12
 
 # rank with the normal leaderboard script
 python autorank_leaderboard.py --output_dir output/output_tail_univariate_d1_n1000
 ```
 
-Results go to `output/output_tail_univariate_d1_n{n}/raw/{model}/{dataset}.parquet`, one row per (model, draw), with the draw index in `fold`. This is the main track's layout, so `autorank_leaderboard.py` ranks every tail score as it ranks the main-track scores. Lower is better for every tail score.
+Results go to `output/output_tail_univariate_d1_n{n}/raw/{model}/{dataset}.parquet`, one row per (model, draw), with the draw index in `fold`. This is the main track's layout, so `autorank_leaderboard.py` ranks every tail score as it ranks the main-track scores. Lower is better for every score; higher is better for the rank diagnostics `gini` and `cpa`.
 
 ![How the tail track works: small training sets, a large fixed test set, tail events beyond the training range](figures/how_it_works.png)
 
@@ -29,7 +30,8 @@ This track turns the ratio around: a small training set (n = 500, 1 000 or 10 00
 
 | setting | value | where |
 |---|---|---|
-| datasets | 8 OpenML regression datasets with heavy upper tails and ≥ 160 000 rows: Allstate claims, SGEMM GPU kernel runtime, Rossmann store sales, Twitter buzz, NYC taxi tips, medical charges, UK air PM10, airline departure delay (signed) | `config.DATASETS` |
+| datasets | 8 OpenML regression datasets with heavy upper tails and ≥ 160 000 rows: Allstate claims, SGEMM GPU kernel runtime, Rossmann store sales, Twitter buzz, NYC taxi tips, medical charges, UK air PM10, airline departure delay (signed) | `config.DATASETS` 0–7 |
+| zero-inflated datasets | 5 claim and damage datasets of TabArena v0.2 from public sources, 68–96% zeros: NOAA storm event damage (NCEI), French motor personal line freMPL5–9 (CASdatasets), pricing games 2017 (CASdatasets) and 2016 (freakonometrics), Australian vehicle insurance 2004–05 (CRAN insuranceData). Built with [data-foundry](https://github.com/TabArena/data-foundry) by `scripts/fetch_tail_zero_inflated.sh`; the target is data-foundry's (often a claim cost per year of exposure), the exposure weight is not used | `config.DATASETS` 8–12 |
 | dropped columns | target leaks (SGEMM repeat runs, taxi `total_amount`, medical `Average_Medicare_Payments`) and free-text ids | `config.DATASETS` |
 | test set | 50 000 rows, fixed per dataset by a seeded permutation; never in any training set | `--n_test` |
 | training set | n rows drawn from the other rows, one fresh draw per `fold` | `--context_size`, `--n_draws` (10) |
@@ -49,7 +51,7 @@ The track reuses the main track's code: `datasets.load_dataset`, the wrappers an
 
 ![The two tail scores: twCRPS and FZ0](figures/scoring_rules.png)
 
-All are proper, and each is computed on every test row. Lower is better.
+Each is computed on every test row. The scores are proper (or, for the mean, strictly consistent) and lower is better. The rows marked as diagnostics are not scores.
 
 | column | rule | view of the prediction |
 |---|---|---|
@@ -58,6 +60,8 @@ All are proper, and each is computed on every test row. Lower is better.
 | `fz0` | FZ0 score of (VaR, ES) at τ = 0.99 | native |
 | `crps` | the main track's CRPS, as a bulk guardrail | native |
 | `crts_alpha_1.01` | the main track's CRTS at α = 1.01, unweighted | native (main track padding) |
+| `tweedie_p0`, `tweedie_p1.2`, `tweedie_p1.5`, `tweedie_p1.8` | Tweedie deviance of the predicted mean (scoring function for the mean, see below) | the wrapper's `mean` |
+| `gini`, `cpa` | Gini score and coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions; higher is better) | the wrapper's `mean` |
 | `tailcal_occ_<u>`, `tailcal_ks_<u>` | tail calibration errors at u = q99, cond, max (not proper scores, see below) | native |
 
 **Threshold-weighted CRPS** (Gneiting & Ranjan, 2011):
@@ -72,7 +76,21 @@ Why the weight does not grow with z: a weight that grows into the tail, for exam
 
 **Why there is no `twcrps_max`.** At u = max(y_train) about 50 of the 50 000 test rows lie above u. For the other rows the score is ∫_u^∞ (1 − F)² dz, which does not depend on y and is lower for a lighter tail. Lerch et al. (2017, §3.4) show the limit case: for a threshold above all outcomes, the scores "are solely determined by the respective tail probabilities, with the lighter tailed forecast distribution receiving the better score". In an earlier run this score was the only tail score without a significant omnibus test. The max threshold is kept for the calibration diagnostics, which ask the direct question: does the model put the right mass beyond its training range?
 
-**CRTS at α = 1.01.** The main track's continuous ranked Tsallis score, at its order closest to the log score (α = 2 is the CRPS). The integrand is about p^α/α, so it is close to linear in small CDF errors; the twCRPS and CRPS are quadratic in them. A test row outside the forecast's support costs 1/(α − 1) = 100 per unit length. It is not weighted. `compute_crts` returns one mean per call, so the column holds that mean on every row of a chunk.
+**CRTS at α = 1.01.** The main track's continuous ranked Tsallis score, at its order closest to the log score (α = 2 is the CRPS). It is built like the CRPS: a proper score for the binary event {y ≤ z} is integrated over all thresholds z, which keeps it proper (Gneiting & Raftery, 2007, eq. 49; Matheson & Winkler, 1976). The binary score comes from the Savage representation (Gneiting & Raftery, 2007, eq. 12) with the convex function G(p) = (p^α + (1 − p)^α − 1) / (α(α − 1)), which is −1/α times the Tsallis (1988) entropy of order α of the pair (p, 1 − p). Written as a loss, with F the forecast CDF:
+
+    CRTS_α(F, y) = ∫ d_α(1{y ≤ z}, F(z)) dz,   d_α(q, p) = Σ_{(q,p), (1−q,1−p)} [q^α − α q p^(α−1) + (α − 1) p^α] / (α(α − 1))
+
+d_α is the Bregman divergence of G. At α = 2 it is (q − p)², so CRTS_2 = CRPS; as α → 1 it tends to the Kullback–Leibler divergence, which gives the continuous ranked logarithmic score (CRLS), the exceedance probability score of Juutilainen et al. (2012). The integrand is about p^α/α, so it is close to linear in small CDF errors; the twCRPS and CRPS are quadratic in them. A test row outside the forecast's support costs 1/(α − 1) = 100 per unit length. It is not weighted. `compute_crts` returns one mean per call, so the column holds that mean on every row of a chunk.
+
+![CRTS against CRPS on a body error and two tail errors](figures/crts_tail_weight.png)
+
+The figure compares the two scores on a known truth (Student t, ν = 3) and three wrong forecasts: the truth shifted by 0.3 (a), and two forecasts equal to the truth up to q0.99 with a tail that is too light or too heavy (b). Panel c gives each forecast's expected penalty, computed exactly, relative to the penalty of the shift. CRPS charges the tail errors about 1/1000 of the shift: an error of ε in a tail probability costs it about ε² per unit length. CRTS at α = 1.01 charges them about a third of the shift, because the cost is about linear in ε. It penalizes a too-heavy tail as much as a too-light one. The linear cost has a price for very heavy tails. Let P(Y > y) fall like y^(−a), and let a forecast's tail fall like y^(−b):
+- The expected score of even the true forecast is infinite for a ≤ 1, for CRTS and CRPS alike: an outcome far out is missed at every threshold below it.
+- Rankings use score differences, and the expected difference between two forecasts is finite when min(a, b) · min(α, 2) > 1: for CRPS down to a > 1/2, for CRTS at α = 1.01 only above about 0.99.
+- Below that, a forecast whose tail index is at most 1/min(α, 2) scores +∞ on every row. If the truth has such a tail, a wrong forecast with a lighter tail beats it on every row; on a finite grid the gap grows with the grid's end.
+- Above it, the mean difference may still converge slowly: its variance is finite only for a(2α − 1) > 2, i.e. a > 1.96 at α = 1.01 and a > 2/3 for CRPS.
+
+A simulation with a Pareto truth shows all four (figure in [CRTS under very heavy tails](#crts-under-very-heavy-tails); sample means up to 10⁶ rows, 5 seeds; production `compute_crts` agrees with direct integration to about 1e-6). Damage and claim amounts can have a ≤ 2, so on such datasets read CRTS differences with care. This is in expectation: a test set shows the tail only where it has outcomes, so with 50 000 test rows the differences come from levels down to about 1e-4.
 
 **FZ0 for (VaR, ES)** (Fissler & Ziegel, 2016; Patton, Ziegel & Chen, 2019). This scores two numbers, v = VaR_0.99 and e = ES_0.99 = E[Y | Y > v], not a density:
 
@@ -88,6 +106,26 @@ ES alone is not elicitable; the pair (VaR, ES) is. FZ0 needs e > 0, so it is app
 - *β = 0.01 behaves like the log score.* The score is proper (censoring keeps propriety, de Punder et al., Theorem 1) and finite, but a test row beyond the support costs about 1 + 1/β ≈ 101, against model differences of a few units. A few such rows decide a dataset. On simulated data with a known law, the score ranked a quantile model with a wrong heavy tail above the true law.
 - *A larger β does not help much.* It lowers the miss penalty, but the score still reads the converter's tail and adds little over twCRPS, the censored CRPS (de Punder et al., Example 4).
 - Allen (2023, §3.1) recommends weighted CRPS over weighted log scores when the density has to be estimated.
+
+## The predicted mean: Tweedie scores, Gini and CPA
+
+Pricing and reserving use the mean of the forecast, not the full distribution. Three columns look at the wrapper's `mean` μ alone, over all test rows.
+
+**Tweedie deviance (scoring function).** For power p, with 1 < p < 2:
+
+    d_p(y, μ) = 2 [ y^(2−p) / ((1−p)(2−p)) − y μ^(1−p) / (1−p) + μ^(2−p) / (2−p) ],
+
+and d_0(y, μ) = (y − μ)² for p = 0. It is a Bregman score, so it is strictly consistent for the mean: the true conditional mean has the lowest expected score, for every p (Gneiting, 2011). The track reports p = 0, 1.2, 1.5, 1.8. Powers 1 < p < 2 are the compound Poisson–Gamma family: they allow y = 0, so they fit the zero-inflated claim datasets. A larger p puts less weight on errors at large μ. These powers need y ≥ 0 and μ > 0: they are NaN on a dataset with a negative target, and μ is floored at 10⁻³ · mean(|y_train|). `tweedie_p0` is defined on every dataset. Tested against `sklearn.metrics.mean_tweedie_deviance`.
+
+**Gini score (diagnostic, not a scoring function).** The normalized area between the cumulative accuracy profile (CAP) of μ and the diagonal, divided by the same area for the order of y itself (Wüthrich, 2023; Brauer & Wüthrich, 2025, eq. 3.13). Sort the test rows by μ in decreasing order and set C_i = Σ_{j≤i} y_[j] / Σ y. The area is the trapezoid area under C minus 1/2. Ties in μ take the mean of the best and the worst order of y inside the tie (Brauer & Wüthrich, 2025, eq. 3.11); they show that aggregating tied rows favors coarse models. 1 is the order of y, 0 a constant prediction. Needs y ≥ 0. Equivalent form (tested): Gini = cov(y, rank(μ)) / cov(y, rank(y)), with mid-ranks; for binary y it is 2·AUC − 1.
+
+**Coefficient of predictive ability, CPA (diagnostic, not a scoring function).** Gneiting & Walz (2022), Theorem 2:
+
+    CPA = ½ ( cov(cl(y), rank(μ)) / cov(cl(y), rank(y)) + 1 ),
+
+with mid-ranks and cl(y) the index of y among its sorted unique values. CPA is the area under the universal ROC curve: a weighted mean of the AUCs of all binary problems {y ≥ z}. It equals the AUC for binary y and (Spearman ρ + 1)/2 without ties. 1/2 is a constant prediction. The tests check the binary AUC, Spearman, the pairwise form (their Theorem 1) and their Table 1 Gaussian values 0.893, 0.741, 0.596.
+
+**Why Gini and CPA are not scores.** Both depend only on the order of μ: any strictly increasing transform of μ leaves them unchanged, so a mean that is 10 times too low scores the same as the true mean. Wüthrich (2023) shows that the Gini index is not strictly consistent in general, so maximizing it can select the wrong model. It becomes strictly consistent only among auto-calibrated models, μ = E[Y | μ]. They are reported to show how well a model orders the risks; the Tweedie deviance decides which mean is better.
 
 ## Tail calibration diagnostics
 
@@ -122,6 +160,11 @@ This holds for weighted rules too, and generalizes the result of Taillardat et a
 
 The paper does not prescribe this design. It is our reading of where its negative result stops.
 
+**Not elicitable does not mean not estimable.** Non-elicitability says only that no scoring function is minimized in expectation by the true tail index. It does not forbid a plug-in estimator that converges to it:
+- The Hill (1975) and Pickands (1975) estimators read the tail index from upper order statistics, or from a predictive distribution's quantiles at levels 1 − k/n, 1 − 2k/n, 1 − 4k/n. They converge in probability as n → ∞, k → ∞, k/n → 0. The Pickands estimator uses three upper quantiles at tail probabilities s, s/2, s/4: ξ̂ = log₂[(Q(1−s/4) − Q(1−s/2)) / (Q(1−s/2) − Q(1−s))]. It covers every sign of the index: heavy, exponential and bounded tails.
+- What fails is the comparison. For two models, or two plug-in estimators, with tail indices ξ̂₁ and ξ̂₂, no mean score on test outcomes tells which one is closer to the truth.
+- An elicitable quantity built from the estimate can still be ranked. A mean that extrapolates the tail with ξ̂ is a mean forecast, so a Bregman score such as the Tweedie deviance ranks it. The same holds for a high quantile (pinball loss) or for (VaR, ES) together (Fissler & Ziegel, 2016). The score then ranks the mean, quantile or (VaR, ES) forecast, not ξ̂ itself.
+
 **The test set must not be filtered.** The forecaster's dilemma (Lerch et al., 2017): scoring forecasts only where an extreme happened makes the score improper. It then rewards a forecaster who always predicts extremes. The proper alternatives are weighted scores on all outcomes: the censored likelihood (Diks et al., 2011) and the threshold-weighted CRPS (Gneiting & Ranjan, 2011).
 
 **What "extrapolation" means here.** The track does not test asymptotics. It tests whether a model, given n rows, puts the right mass beyond the range those n rows resolve, at levels the 50 000 test rows can check: up to about 1/50 000.
@@ -151,14 +194,22 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 | file | content |
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
-| `metrics.py` | `twcrps`, `twcrps_smooth`, `tail_calibration`, `calibration_errors`, `var_es`, `fz0`, `main_track_crts`, `tail_scores` |
+| `metrics.py` | `twcrps`, `twcrps_smooth`, `tail_calibration`, `calibration_errors`, `var_es`, `fz0`, `main_track_crts`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
 | `calibration.py` | the tail calibration report (table and figure) |
 | `runner.py` | split, draws, thresholds, one prediction per model scored in chunks, resume |
-| `figures.py` | the two figures above (`python -m scoringbench.univariate.tail.figures`) |
+| `figures.py` | the three figures above (`python -m scoringbench.univariate.tail.figures`) |
 | `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, draw 0), then `plot --output_dir DIR` |
-| `tests/univariate/test_tail_metrics.py` | quadrature checks (indicator and smooth weight), agreement with `crps`, closed forms, calibration, row slicing |
+| `scripts/fetch_tail_zero_inflated.sh`, `scripts/export_data_foundry_tail.py` | download, build and export the zero-inflated datasets to `data/tail_zero_inflated/` |
+| `scripts/tail_crts_heavy_tails.py` | the figure in [CRTS under very heavy tails](#crts-under-very-heavy-tails): Pareto simulations, exact expected gaps and production `compute_crts` |
+| `tests/univariate/test_tail_metrics.py` | quadrature checks (indicator and smooth weight), agreement with `crps`, closed forms, calibration, row slicing; Tweedie against sklearn, Gini and CPA against AUC, Spearman, the pairwise form and Gneiting & Walz Table 1 |
 
 The track grew out of TailBench, a standalone benchmark of TabPFN v4 against v3.5 on the same datasets, which also has a synthetic suite with known tails; that suite is not ported here.
+
+## CRTS under very heavy tails
+
+![CRTS and very heavy tails](figures/crts_heavy_tails.png)
+
+Simulated data from a Pareto law, P(Y > y) = y^(−a). Panels a and b show what the tail index a means: a straight line of slope −a on log-log axes, and a typical largest value among n rows that grows like n^(1/a) (about 42 for a = 3 and about 1.2 million for a = 0.8, at 50 000 rows). Panel c shows for which a a ranking by the mean score gap works, for CRPS and for CRTS at α = 1.01. Panels d to f show one case from each zone, with a wrong model against the true one: at a = 3 the mean gap reaches its exact value; at a = 1 it is still about 4× too large after 10⁶ rows; at a = 0.8 the production `compute_crts` scores the true model worse than a wrong model with a lighter tail, and more so the wider the grid.
 
 ## References
 
@@ -168,15 +219,25 @@ The track grew out of TailBench, a standalone benchmark of TabPFN v4 against v3.
 - Bickel, P., Götze, F. & van Zwet, W. (1997). Resampling fewer than n observations: gains, losses, and remedies for losses. *Statist. Sinica* 7, 1–31.
 - Bickel, P. & Sakov, A. (2008). On the choice of m in the m out of n bootstrap and confidence bounds for extrema. *Statist. Sinica* 18, 967–985.
 - Bracher, J., Ray, E., Gneiting, T. & Reich, N. (2021). Evaluating epidemic forecasts in an interval format. *PLoS Comput. Biol.* 17(2), e1008618.
+- Brauer, A. & Wüthrich, M. (2025). Gini score under ties and case weights. arXiv:2511.15446.
 - Brehmer, J. & Strokorb, K. (2019). Why scoring functions cannot assess tail properties. *Electron. J. Statist.* 13(2), 4015–4034.
 - Danielsson, J., de Haan, L., Peng, L. & de Vries, C. (2001). Using a bootstrap method to choose the sample fraction in tail index estimation. *J. Multivariate Anal.* 76, 226–248.
 - de Punder, R., Diks, C., Laeven, R. & van Dijk, D. (2023, rev. 2025). Localizing strictly proper scoring rules. Tinbergen Institute DP 2023-084/III; JASA (2026), doi:10.1080/01621459.2025.2576189.
 - Diks, C., Panchenko, V. & van Dijk, D. (2011). Likelihood-based scoring rules for comparing density forecasts in tails. *J. Econometrics* 163, 215–230.
 - Fissler, T. & Ziegel, J. (2016). Higher order elicitability and Osband's principle. *Ann. Statist.* 44, 1680–1707.
+- Gneiting, T. (2011). Making and evaluating point forecasts. *JASA* 106, 746–762.
+- Gneiting, T. & Raftery, A. (2007). Strictly proper scoring rules, prediction, and estimation. *JASA* 102, 359–378.
 - Gneiting, T. & Ranjan, R. (2011). Comparing density forecasts using threshold- and quantile-weighted scoring rules. *JBES* 29, 411–422.
+- Gneiting, T. & Walz, E.-M. (2022). Receiver operating characteristic (ROC) movies, universal ROC (UROC) curves, and coefficient of predictive ability (CPA). *Machine Learning*, doi:10.1007/s10994-021-06114-3.
 - Gomes, M. I. & Oliveira, O. (2001). The bootstrap methodology in statistics of extremes: choice of the optimal sample fraction. *Extremes* 4, 331–358.
+- Hill, B. (1975). A simple general approach to inference about the tail of a distribution. *Ann. Statist.* 3, 1163–1174.
+- Juutilainen, I., Tamminen, S. & Röning, J. (2012). Exceedance probability score: a novel measure for comparing probabilistic predictions. *J. Stat. Theory Pract.* 6(3), 452–467.
 - Lerch, S., Thorarinsdottir, T., Ravazzolo, F. & Gneiting, T. (2017). Forecaster's dilemma: extreme events and forecast evaluation. *Statist. Sci.* 32, 106–127.
+- Matheson, J. & Winkler, R. (1976). Scoring rules for continuous probability distributions. *Management Science* 22, 1087–1096.
 - Patton, A., Ziegel, J. & Chen, R. (2019). Dynamic semiparametric models for expected shortfall (and Value-at-Risk). *J. Econometrics* 211, 388–413.
+- Pickands, J. (1975). Statistical inference using extreme order statistics. *Ann. Statist.* 3, 119–131.
 - Politis, D. & Romano, J. (1994). Large sample confidence regions based on subsamples under minimal assumptions. *Ann. Statist.* 22, 2031–2050.
 - Swanepoel, J. (1986). m out of n bootstrap for the maximum; cited via later reviews, not read directly.
 - Taillardat, M. et al. (2019). Result that the weighted CRPS cannot detect tail non-equivalence; cited as Brehmer & Strokorb cite it, not read directly.
+- Tsallis, C. (1988). Possible generalization of Boltzmann–Gibbs statistics. *J. Stat. Phys.* 52, 479–487.
+- Wüthrich, M. (2023). Model selection with Gini indices under auto-calibration. *European Actuarial Journal*; arXiv:2207.14372.

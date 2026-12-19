@@ -1,7 +1,7 @@
 """Explanatory figures for the tail track README.
 
   python -m scoringbench.univariate.tail.figures
-Writes how_it_works.png and scoring_rules.png next to this file's README.
+Writes how_it_works.png, scoring_rules.png and crts_tail_weight.png next to this file's README.
 """
 
 from pathlib import Path
@@ -165,7 +165,92 @@ def fig_scores():
     fig.savefig(OUT / "scoring_rules.png", dpi=170, facecolor="white")
 
 
+def _tsallis_part(g, p, a):
+    """One outcome's term of the binary Tsallis divergence d_a(g, p); stable for g ~ p and for p = 0."""
+    g, p = np.broadcast_arrays(np.asarray(g, float), np.asarray(p, float))
+    out = g ** a / (a * (a - 1))  # the p = 0 limit
+    m = p > 0
+    d = g[m] / p[m] - 1
+    f = np.where(np.abs(d) < 1e-4, a * (a - 1) / 2 * d**2 * (1 + (a - 2) * d / 3),
+                 np.expm1(a * np.log1p(d)) - a * d)
+    out[m] = p[m] ** a * f / (a * (a - 1))
+    return out
+
+
+def expected_excess(G, SG, F, SF, z, a):
+    """Expected CRTS_a(F) - CRTS_a(G) under Y ~ G: the integral over z of d_a(G(z), F(z)); a = 2 gives CRPS."""
+    return np.sum((_tsallis_part(G, F, a) + _tsallis_part(SG, SF, a)) * np.gradient(z))
+
+
+def fig_crts():
+    nu, shift, level = 3.0, 0.3, 0.99
+    pos = np.concatenate([np.linspace(0, 10, 20001)[1:], np.geomspace(10, 2e5, 20000)[1:]])
+    z = np.concatenate([-pos[::-1], [0.0], pos])
+    G, SG = stats.t.cdf(z, nu), stats.t.sf(z, nu)
+    u, Su = stats.t.ppf(level, nu), 1 - level
+
+    def tail(k):  # equal to G up to u; above u the excess survival is (S_G / S_u)^k
+        SF = np.where(z > u, Su * (SG / Su) ** k, SG)
+        return 1 - SF, SF
+
+    forecasts = {"body error:\nshifted by 0.3": ((stats.t.cdf(z - shift, nu), stats.t.sf(z - shift, nu)), CTX),
+                 "tail too light\nabove q0.99": (tail(2.0), ACCENT),
+                 "tail too heavy\nabove q0.99": (tail(0.6), "#00b894")}
+    cost = {a: np.array([expected_excess(G, SG, *f, z, a) for f, _ in forecasts.values()]) for a in (2.0, 1.01)}
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5.6), gridspec_kw={"width_ratios": [1, 1, 1.15]})
+    fig.subplots_adjust(left=0.05, right=0.99, top=0.74, bottom=0.2, wspace=0.28)
+    names = list(forecasts)
+
+    ax = axes[0]
+    b = (z > -5) & (z < 5)
+    ax.plot(z[b], G[b], color=INK, lw=1.8, label="truth: Student t, ν = 3")
+    ax.plot(z[b], forecasts[names[0]][0][0][b], color=CTX, lw=1.6, ls="--", label="body error: shifted by 0.3")
+    ax.set(xlabel="y", ylabel="P(Y ≤ y)")
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    ax.set_title("a. An error in the body", loc="left", fontsize=11.5, fontweight="bold")
+
+    ax = axes[1]
+    t = z > 0.5
+    ax.loglog(z[t], SG[t], color=INK, lw=1.8, label="truth")
+    for n in names[1:]:
+        (_, SF), c = forecasts[n]
+        ax.loglog(z[t], SF[t], color=c, lw=1.6, ls="--", label=n.replace("\n", " "))
+    ax.axvline(u, color=MUTE, ls=":", lw=1)
+    ax.text(u * 1.15, 0.25, "q0.99", color=MUTE, fontsize=8.5)
+    ax.set(xlabel="y (log scale)", ylabel="P(Y > y) (log scale)", ylim=(1e-12, 1), xlim=(0.5, 2e5))
+    ax.legend(frameon=False, fontsize=8.5, loc="upper right")
+    ax.set_title("b. Errors in the tail only", loc="left", fontsize=11.5, fontweight="bold")
+
+    ax = axes[2]
+    x = np.arange(3)
+    for off, a, lab, alpha in ((-0.2, 2.0, "CRPS", 0.4), (0.2, 1.01, "CRTS α = 1.01", 1.0)):
+        r = cost[a] / cost[a][0]
+        ax.bar(x + off, r, 0.38, color=[forecasts[n][1] for n in names], alpha=alpha, edgecolor="white")
+        for i in range(3):
+            ax.text(x[i] + off, r[i] * 1.15, f"{r[i]:.2g}", ha="center", va="bottom", fontsize=8.5)
+        ax.bar(0, 0, color=MUTE, alpha=alpha, label=lab)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper right")
+    ax.set_yscale("log")
+    ax.set_ylim(3e-4, 10)
+    ax.axhline(1, color=MUTE, lw=0.8)
+    ax.set_xticks(x, names, fontsize=8.5)
+    ax.set_ylabel("expected penalty / penalty of the body error")
+    ax.set_title("c. What each score charges", loc="left", fontsize=11.5, fontweight="bold")
+
+    light, heavy = cost[2.0][1:] / cost[2.0][0], cost[1.01][1:] / cost[1.01][0]
+    fig.text(0.05, 0.93, "CRTS at α = 1.01 weights tail errors far more than CRPS", fontsize=15, fontweight="bold",
+             color=INK)
+    fig.text(0.05, 0.85, "Expected penalties for a known truth, computed exactly. Pale bars: CRPS (CRTS at α = 2); "
+             "solid bars: CRTS at α = 1.01. Each score is scaled so the body error costs 1.\n"
+             f"CRPS charges the tail errors {light[0]:.2g} and {light[1]:.2g} times the body error; CRTS charges "
+             f"{heavy[0]:.3g} and {heavy[1]:.3g} times. CRPS is quadratic in a CDF error ε, CRTS about linear, "
+             "so small tail probabilities still count.", fontsize=9.5, color=MUTE)
+    fig.savefig(OUT / "crts_tail_weight.png", dpi=170, facecolor="white")
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     fig_design()
     fig_scores()
+    fig_crts()

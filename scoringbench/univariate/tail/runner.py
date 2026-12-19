@@ -22,7 +22,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import KFold
 
 from . import config as tcfg
-from .metrics import calibration_errors, fz0_shift, tail_calibration, tail_scores
+from .metrics import calibration_errors, fz0_shift, mean_scores, tail_calibration, tail_scores
 from ..cv import run_fold
 from ..datasets import load_dataset
 from ..discreteness import target_discreteness
@@ -31,7 +31,7 @@ from ..wrappers.base import DistributionPrediction
 
 
 def load_tail_dataset(ds: dict) -> tuple[pd.DataFrame, pd.Series]:
-    X, y = load_dataset({"name": ds["name"], "source": "openml", "id": ds["id"]})
+    X, y = load_dataset({k: v for k, v in ds.items() if k != "drop"})
     X = X.drop(columns=ds["drop"])
     ok = np.isfinite(y.to_numpy(dtype=float))
     return X[ok].reset_index(drop=True), y[ok].reset_index(drop=True)
@@ -101,9 +101,9 @@ def _rows(dist: DistributionPrediction, rows: slice) -> DistributionPrediction:
     return out
 
 
-def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, n_exc: dict[str, int],
+def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, mu_floor: float, n_exc: dict[str, int],
                chunk: int) -> Callable:
-    """twCRPS at the SCORED_THRESHOLDS; tail calibration errors at every threshold, raw record as JSON."""
+    """twCRPS at the SCORED_THRESHOLDS; mean scores; tail calibration errors at every threshold, raw record as JSON."""
     def evaluate(model, X_test, y_test):
         t0 = time.perf_counter()
         dist = model.predict_distribution(X_test)
@@ -126,6 +126,7 @@ def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, n_exc:
                 for k in metrics:
                     if k.startswith(f"twcrps_{name}"):
                         metrics[k] = float("nan")
+        metrics.update(mean_scores(y_test, np.asarray(dist.mean, dtype=float), mu_floor))
         metrics.update(tail_calibration_columns(cal))
         metrics["tail_calibration"] = json.dumps(cal)
         return metrics, predict_time
@@ -175,7 +176,8 @@ def run_tail_benchmark(
                   f"test rows above u: {n_exc}", flush=True)
             fold = run_fold(X_ctx, X_te, pd.Series(y_ctx), pd.Series(y_te), todo, seed,
                             score_density=score_density,
-                            evaluate=_evaluator(thresholds, fz0_shift(y_ctx), smooth_sigma(y_ctx), n_exc,
+                            evaluate=_evaluator(thresholds, fz0_shift(y_ctx), smooth_sigma(y_ctx),
+                                                1e-3 * float(np.mean(np.abs(y_ctx))), n_exc,
                                                 tcfg.SCORE_CHUNK))
             save_fold_parquet(fold, output_dir, name, r)
     print(f"\n{sep}\nTail track complete. Results in: {output_dir}\n{sep}")

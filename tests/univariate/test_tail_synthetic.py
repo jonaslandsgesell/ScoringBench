@@ -156,7 +156,8 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     df = {m: pd.read_parquet(tmp_path / "raw" / m / "syn.parquet") for m in models}
     for m, d in df.items():
         assert sorted(d["fold"]) == [0, 1] and ("error" not in d or d["error"].isna().all()), m
-        assert {"twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0", "crps"} <= set(d.columns), m
+        assert {"twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0", "crps", "tweedie_p0", "tweedie_p1.5", "gini",
+                "cpa"} <= set(d.columns), m
         assert "twcrps_max" not in d.columns
         for t in ("q99", "max", "cond"):
             v = d[[f"tailcal_occ_{t}", f"tailcal_ks_{t}"]].to_numpy()

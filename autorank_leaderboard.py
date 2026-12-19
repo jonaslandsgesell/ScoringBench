@@ -636,7 +636,7 @@ def main():
             pass
 
         # Coverage errors were transformed before fold averaging in the loader.
-        hib = metric in ("r2", "dispersion", "pit_ks_pvalue")
+        hib = metric in ("r2", "dispersion", "pit_ks_pvalue", "gini", "cpa")
 
         order = 'descending' if hib else 'ascending'
         out_dir = os.path.join(root, "figures", "leaderboard")

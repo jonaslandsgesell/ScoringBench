@@ -785,9 +785,9 @@ def load_dataset(dataset_config: dict) -> tuple[pd.DataFrame, pd.Series]:
     ``PROCESSED_CACHE_DIR`` so future runs (and other SLURM tasks) never
     re-download it. Set ``SCORINGBENCH_NO_CACHE=1`` to bypass the cache.
 
-    Supported sources: sklearn, openml, pmlb, keel.
+    Supported sources: sklearn, openml, parquet, pmlb, keel.
     """
-    if os.environ.get('SCORINGBENCH_NO_CACHE'):
+    if os.environ.get('SCORINGBENCH_NO_CACHE') or dataset_config.get('source') == 'parquet':
         return _load_dataset_uncached(dataset_config)
 
     key = _dataset_cache_key(dataset_config)
@@ -804,7 +804,7 @@ def load_dataset(dataset_config: dict) -> tuple[pd.DataFrame, pd.Series]:
 def _load_dataset_uncached(dataset_config: dict) -> tuple[pd.DataFrame, pd.Series]:
     """Load and preprocess a dataset from any supported source (no cache).
 
-    Supported sources: sklearn, openml, pmlb, keel.
+    Supported sources: sklearn, openml, parquet, pmlb, keel.
     """
     source = dataset_config.get('source', 'openml')
 
@@ -879,6 +879,10 @@ def _load_dataset_uncached(dataset_config: dict) -> tuple[pd.DataFrame, pd.Serie
         y = pd.Series(y)
         if y.dtype == 'object' or isinstance(y.dtype, pd.CategoricalDtype):
             y = pd.to_numeric(y, errors='coerce')
+
+    elif source == 'parquet':  # a local file: the features and the column ``target_col``
+        X = pd.read_parquet(dataset_config['path'])
+        y = X.pop(dataset_config['target_col'])
 
     elif source == 'pmlb':
         X, y = _load_pmlb(dataset_config)

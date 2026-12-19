@@ -22,3 +22,6 @@ dist/
 
 # Feature-promotion screening outputs (scripts/promote_targets/promote.py)
 scripts/promote_targets/results/
+
+# Tail track: zero-inflated datasets built locally (scripts/export_data_foundry_tail.py)
+data/tail_zero_inflated/

@@ -5,8 +5,8 @@ import pytest
 from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
-from scoringbench.univariate.tail.metrics import (calibration_errors, tail_calibration, tail_scores, twcrps, twcrps_smooth,
-                                                  var_es)
+from scoringbench.univariate.tail.metrics import (calibration_errors, cpa, gini, mean_scores, tail_calibration,
+                                                  tail_scores, tweedie_deviance, twcrps, twcrps_smooth, var_es)
 from scoringbench.univariate.wrappers import DistributionPrediction
 
 
@@ -163,3 +163,90 @@ def test_scoring_row_slices_equals_scoring_all_rows(head):
         if k.startswith("crts_alpha_"):          # one mean per call, repeated per row
             got, v = got.mean(), v.mean()
         np.testing.assert_allclose(got, v, rtol=1e-12, err_msg=k)
+
+
+@pytest.mark.parametrize("p", [0.0, 1.2, 1.5, 1.8])
+def test_tweedie_matches_sklearn(p):
+    from sklearn.metrics import mean_tweedie_deviance
+    rng = np.random.default_rng(0)
+    y = rng.gamma(0.5, 2.0, 500) * (rng.random(500) < 0.3)      # zero-inflated
+    mu = rng.gamma(2.0, 0.5, 500)
+    assert tweedie_deviance(y, mu, p).mean() == pytest.approx(mean_tweedie_deviance(y, mu, power=p), rel=1e-10)
+
+
+def test_tweedie_mean_is_optimal():
+    rng = np.random.default_rng(1)
+    y = rng.gamma(0.3, 3.0, 20_000) * (rng.random(20_000) < 0.2)
+    for p in (1.2, 1.5, 1.8):
+        loss = [tweedie_deviance(y, np.full_like(y, m), p).mean() for m in y.mean() * np.array([0.9, 1.0, 1.1])]
+        assert loss[1] < loss[0] and loss[1] < loss[2]
+
+
+def _ties(rng, n):
+    return rng.integers(0, 6, n).astype(float), rng.integers(0, 4, n).astype(float)
+
+
+def test_cpa_binary_is_auc():
+    from sklearn.metrics import roc_auc_score
+    rng = np.random.default_rng(2)
+    y = (rng.random(300) < 0.3).astype(float)
+    mu = np.round(y + rng.normal(size=300), 1)                  # many ties in the predictor
+    assert cpa(y, mu) == pytest.approx(roc_auc_score(y, mu), abs=1e-12)
+
+
+def test_cpa_without_ties_is_spearman():
+    rng = np.random.default_rng(3)
+    y = rng.normal(size=400)
+    mu = y + rng.normal(size=400)
+    assert cpa(y, mu) == pytest.approx((stats.spearmanr(y, mu).statistic + 1) / 2, abs=1e-12)
+
+
+def test_cpa_matches_pairwise_form():
+    """Gneiting & Walz (2022), Theorem 1: pairs weighted by their class distance, predictor ties count 1/2."""
+    rng = np.random.default_rng(4)
+    y, mu = _ties(rng, 60)
+    cls = stats.rankdata(y, method="dense")
+    d = cls[None, :] - cls[:, None]                             # j - i for the pair (row i, row j)
+    s = (mu[:, None] < mu[None, :]) + 0.5 * (mu[:, None] == mu[None, :])
+    assert cpa(y, mu) == pytest.approx((d * s)[d > 0].sum() / d[d > 0].sum(), abs=1e-12)
+
+
+@pytest.mark.parametrize("r,expected", [(0.8, 0.893), (0.5, 0.741), (0.2, 0.596)])
+def test_cpa_gaussian_table_1(r, expected):
+    """Gneiting & Walz (2022), Table 1: CPA = (1/2)(rho_S + 1), rho_S = (6/pi) arcsin(r/2)."""
+    rng = np.random.default_rng(5)
+    y = rng.normal(size=400_000)
+    mu = r * y + np.sqrt(1 - r ** 2) * rng.normal(size=400_000)
+    assert cpa(y, mu) == pytest.approx(expected, abs=2e-3)
+
+
+def test_gini_binary_is_twice_auc_minus_one():
+    from sklearn.metrics import roc_auc_score
+    rng = np.random.default_rng(6)
+    y = (rng.random(300) < 0.2).astype(float)
+    mu = np.round(y + rng.normal(size=300), 1)
+    assert gini(y, mu) == pytest.approx(2 * roc_auc_score(y, mu) - 1, abs=1e-12)
+
+
+def test_gini_is_rank_covariance():
+    """The mid-solution for ties (Brauer & Wuthrich 2025, eq. 3.11) gives mid-ranks of the predictor."""
+    rng = np.random.default_rng(7)
+    y, mu = _ties(rng, 200)
+    ref = np.cov(y, stats.rankdata(mu))[0, 1] / np.cov(y, stats.rankdata(y))[0, 1]
+    assert gini(y, mu) == pytest.approx(ref, abs=1e-12)
+
+
+def test_gini_and_cpa_are_rank_diagnostics():
+    rng = np.random.default_rng(8)
+    y = rng.gamma(0.5, 2.0, 500) * (rng.random(500) < 0.3)
+    mu = y + rng.gamma(1.0, 1.0, 500)
+    assert gini(y, y) == pytest.approx(1.0) and cpa(y, y) == pytest.approx(1.0)
+    assert gini(y, np.ones_like(y)) == pytest.approx(0.0) and cpa(y, np.ones_like(y)) == pytest.approx(0.5)
+    assert gini(y, 5 * mu ** 2) == pytest.approx(gini(y, mu)) and cpa(y, np.log(mu)) == pytest.approx(cpa(y, mu))
+
+
+def test_mean_scores_negative_targets():
+    y = np.array([-1.0, 0.0, 2.0, 3.0])
+    out = mean_scores(y, np.array([0.0, 0.5, 1.5, 2.0]), mu_floor=1e-3)
+    assert np.isnan(out["tweedie_p1.5"]) and np.isnan(out["gini"])
+    assert np.isfinite(out["tweedie_p0"]) and np.isfinite(out["cpa"])

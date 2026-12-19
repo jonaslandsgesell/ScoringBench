@@ -8,6 +8,12 @@ scoring only the exceedances is improper (the forecaster's dilemma, Lerch et al.
 * ``twcrps_smooth``: the same with the smooth weight Φ((z - u)/σ) (Lerch et al. 2017, §2.4), exact.
 * ``fz0``: FZ0 score of (VaR, ES) at level tau (Fissler & Ziegel 2016; Patton, Ziegel & Chen 2019),
   on y + c, where the shift c > 0 comes from the training targets so that ES + c > 0.
+
+On the predicted mean only (:func:`mean_scores`):
+
+* ``tweedie_p<p>``: Tweedie deviance, a Bregman score and so strictly consistent for the mean (Gneiting 2011).
+* ``gini`` and ``cpa``: rank diagnostics, NOT scoring functions; a monotone transform of the mean leaves them
+  unchanged, so they ignore calibration (Wüthrich 2023). Higher is better.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ import numpy as np
 import torch
 from scipy import stats
 from scipy.special import ndtr
+from scipy.stats import rankdata
 
 from ..metrics import compute_crts, pad_to_common_grid
 
@@ -235,4 +242,60 @@ def tail_scores(dist: DistributionPrediction, y: np.ndarray, thresholds: dict[st
     out["crps"] = twcrps(nat.bin_edges, nat.probas, y, -np.inf)
     var, es = var_es(nat.bin_edges, nat.probas, FZ0_TAU)
     out["fz0"] = fz0(y, var, es, FZ0_TAU, c)
+    return out
+
+
+TWEEDIE_POWERS = (0.0, 1.2, 1.5, 1.8)   # 0 is the squared error; 1 < p < 2 allows y = 0, so zero-inflated targets fit
+
+
+def tweedie_deviance(y: np.ndarray, mu: np.ndarray, p: float) -> np.ndarray:
+    """Unit Tweedie deviance per row, for p = 0 or 1 < p < 2; the latter needs y >= 0 and mu > 0."""
+    if p == 0:
+        return (y - mu) ** 2
+    if not 1 < p < 2:
+        raise ValueError(f"power {p}: only 0 and 1 < p < 2 are implemented")
+    return 2 * (np.power(y, 2 - p) / ((1 - p) * (2 - p)) - y * np.power(mu, 1 - p) / (1 - p)
+                + np.power(mu, 2 - p) / (2 - p))
+
+
+def _cap_area(y_sorted: np.ndarray) -> float:
+    """Area under the empirical CAP (trapezoid rule, steps 1/n) minus 1/2."""
+    c = np.concatenate([[0.0], np.cumsum(y_sorted) / y_sorted.sum()])
+    return float((c[1:] + c[:-1]).sum() / (2 * len(y_sorted)) - 0.5)
+
+
+def gini(y: np.ndarray, mu: np.ndarray) -> float:
+    """Gini score of the ranking by mu (Brauer & Wuthrich 2025, eq. 3.13), y >= 0.
+
+    Ties in mu take the mean of the best and worst order of y inside the tie (their eq. 3.11).
+    1 is the order of y itself, 0 a constant prediction.
+    """
+    best = _cap_area(y[np.lexsort((-y, -mu))])
+    worst = _cap_area(y[np.lexsort((y, -mu))])
+    return 0.5 * (best + worst) / _cap_area(np.sort(y)[::-1])
+
+
+def cpa(y: np.ndarray, mu: np.ndarray) -> float:
+    """Coefficient of predictive ability (Gneiting & Walz 2022, Theorem 2), with mid-ranks.
+
+    Equals the AUC for binary y and (Spearman + 1) / 2 without ties.
+    """
+    cls = rankdata(y, method="dense")
+    return 0.5 * (np.cov(cls, rankdata(mu))[0, 1] / np.cov(cls, rankdata(y))[0, 1] + 1)
+
+
+def mean_scores(y: np.ndarray, mu: np.ndarray, mu_floor: float) -> dict[str, float]:
+    """Tweedie deviances, Gini and CPA of the predicted mean over all test rows.
+
+    For 1 < p < 2 the mean is floored at ``mu_floor`` > 0, as the deviance needs mu > 0. Those powers and
+    the Gini are NaN when a target is negative.
+    """
+    nonneg = bool(y.min() >= 0)
+    out = {}
+    for p in TWEEDIE_POWERS:
+        ok = p == 0 or nonneg
+        out[f"tweedie_p{p:g}"] = (float(tweedie_deviance(y, np.maximum(mu, mu_floor) if p else mu, p).mean())
+                                  if ok else float("nan"))
+    out["gini"] = gini(y, mu) if nonneg else float("nan")
+    out["cpa"] = cpa(y, mu)
     return out

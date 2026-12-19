@@ -1,5 +1,7 @@
 """Tail track configuration: datasets, context sizes and the default model line-up."""
 
+from pathlib import Path
+
 # OpenML regression datasets with heavy upper tails and enough rows for a large fixed test set.
 # drop: columns that leak the target (repeat measurements, sums that contain it) or are free-text ids.
 DATASETS = [
@@ -12,6 +14,16 @@ DATASETS = [
      "drop": ["Average_Medicare_Payments", "Provider_Name", "Provider_Street_Address"]},
     {"name": "ukair_pm10", "id": 42207, "drop": ["datetime"]},
     {"name": "airlines_departure_delay", "id": 42721, "drop": []},   # signed target: early departures
+]
+
+# Zero-inflated claim and damage datasets of TabArena v0.2 from public sources, built with data-foundry by
+# scripts/fetch_tail_zero_inflated.sh. The target is the curated one (often a rate per unit of exposure); the exposure
+# weight is not used. Appended after the OpenML entries so that their --dataset_index stays the same.
+ZERO_INFLATED_DIR = Path(__file__).resolve().parents[3] / "data" / "tail_zero_inflated"
+DATASETS += [
+    {"name": n, "source": "parquet", "path": str(ZERO_INFLATED_DIR / f"{n}.parquet"), "target_col": "target", "drop": []}
+    for n in ("noaa_storm_events_damage", "frempl_french_motor_personal_line", "pricing_game_2017_french_mtpl",
+              "pricing_game_2016_french_fleet", "australian_vehicle_insurance_2004_2005")
 ]
 
 CONTEXT_SIZE: int = 1_000   # training rows per draw
