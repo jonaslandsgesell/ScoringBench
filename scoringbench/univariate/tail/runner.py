@@ -3,9 +3,8 @@
 Per dataset, a seeded permutation fixes ``n_test`` test rows; the other rows are the pool.
 Each draw takes ``context_size`` pool rows as training data (stored as ``fold`` = draw index),
 fits every model through :func:`cv.run_fold` and scores all test rows with :mod:`.metrics`.
-Thresholds come from the training rows only: their q0.99, their max, and u(x), the q0.95 of
-a gradient-boosting model fitted to them. The max and u(x) lie beyond what most training rows
-show, so the scores test what a model predicts past its data.
+Thresholds come from the training rows only: their q0.99 and u(x), the q0.95 of a
+gradient-boosting model fitted to them.
 """
 
 from __future__ import annotations
@@ -102,21 +101,21 @@ def _rows(dist: DistributionPrediction, rows: slice) -> DistributionPrediction:
 
 def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, mu_floor: float, n_exc: dict[str, int],
                chunk: int) -> Callable:
-    """twCRPS at the SCORED_THRESHOLDS; mean scores; tail calibration errors at every threshold."""
+    """twCRPS at the SCORED_THRESHOLDS; mean scores; tail calibration errors at the CALIBRATION_THRESHOLDS."""
     def evaluate(model, X_test, y_test):
         t0 = time.perf_counter()
         dist = model.predict_distribution(X_test)
         predict_time = time.perf_counter() - t0
         parts = []
-        cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": []} for k in thresholds}
+        cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": []} for k in tcfg.CALIBRATION_THRESHOLDS}
         for s in range(0, len(y_test), chunk):
             rows = slice(s, s + chunk)
             d = _rows(dist, rows)
             parts.append(tail_scores(d, y_test[rows], {k: thresholds[k][rows] for k in tcfg.SCORED_THRESHOLDS},
                                      c, sigma))
             nat = d.native
-            for k, u in thresholds.items():
-                sf, pit = tail_calibration(nat.bin_edges, nat.probas, y_test[rows], u[rows])
+            for k in tcfg.CALIBRATION_THRESHOLDS:
+                sf, pit = tail_calibration(nat.bin_edges, nat.probas, y_test[rows], thresholds[k][rows])
                 cal[k]["expected"] += float(sf.sum())
                 cal[k]["pit"] += pit[~np.isnan(pit)].tolist()
         metrics = {k: float(np.mean(np.concatenate([p[k] for p in parts]))) for k in parts[0]}
@@ -167,7 +166,6 @@ def run_tail_benchmark(
             ctx = np.random.default_rng([seed, context_size, r]).choice(pool, context_size, replace=False)
             X_ctx, y_ctx = X.iloc[ctx].reset_index(drop=True), y_np[ctx]
             thresholds = {"q99": np.full(n_test, np.quantile(y_ctx, 0.99)),
-                          "max": np.full(n_test, y_ctx.max()),
                           "cond": reference_u(X_ctx, y_ctx, X_te)}
             n_exc = {k: int((y_te > u).sum()) for k, u in thresholds.items()}
             print(f"\n  draw {r + 1}/{n_draws}  [{context_size} train / {n_test} test]  "

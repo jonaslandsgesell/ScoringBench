@@ -158,9 +158,9 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
         assert {"twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0", "crps", "tweedie_p0", "tweedie_p1.5",
                 "one_minus_gini", "one_minus_cpa"} <= set(d.columns), m
         assert "twcrps_max" not in d.columns and "tail_calibration" not in d.columns
-        for t in ("q99", "max", "cond"):
-            v = d[[f"tailcal_occ_{t}", f"tailcal_ks_{t}"]].to_numpy()
-            assert (np.isnan(v) | ((v >= 0) & (v <= 1))).all(), (m, t)
+        v = d[["tailcal_occ_q99", "tailcal_ks_q99"]].to_numpy()
+        assert (np.isnan(v) | ((v >= 0) & (v <= 1))).all(), m
+        assert not {"tailcal_ks_cond", "tailcal_ks_max"} & set(d.columns), m
     assert (df["light"]["twcrps_q99_smooth"] > df["truth"]["twcrps_q99_smooth"]).all()
     run()                                                       # resume: nothing is scored again
     assert len(pd.read_parquet(tmp_path / "raw" / "truth" / "syn.parquet")) == 2

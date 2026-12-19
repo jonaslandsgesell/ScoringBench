@@ -40,8 +40,7 @@ This track turns the ratio around: a small training set (n = 500, 1 000 or 10 00
 
 Thresholds come from the training rows of each draw only, and are the same for every model:
 - u = q0.99(y_train): about 1% of the test rows lie above it. Scored and diagnosed.
-- u(x), named `cond`: a q0.95 gradient-boosting fit to the training rows, shifted by the 0.95-quantile of its 5-fold out-of-fold residuals (conformalized quantile regression). About 5% of the test rows lie above it. Without the shift, 12–14% did. Scored and diagnosed.
-- u = max(y_train): no training row lies above it. Diagnosed only, not scored (see below).
+- u(x), named `cond`: a q0.95 gradient-boosting fit to the training rows, shifted by the 0.95-quantile of its 5-fold out-of-fold residuals (conformalized quantile regression). About 5% of the test rows lie above it. Without the shift, 12–14% did. Scored only.
 
 A threshold score is set to NaN for a draw when fewer than 20 test rows lie above that threshold (`config.MIN_EXCEEDANCES`). The leaderboard then leaves that dataset out of that score for every model.
 
@@ -62,7 +61,7 @@ Each is computed on every test row. The scores are proper (or, for the mean, str
 | `crts_alpha_1.01` | the main track's CRTS at α = 1.01, unweighted | native (main track padding) |
 | `tweedie_p0`, `tweedie_p1.2`, `tweedie_p1.5`, `tweedie_p1.8` | Tweedie deviance of the predicted mean (scoring function for the mean, see below) | the wrapper's `mean` |
 | `one_minus_gini`, `one_minus_cpa` | 1 − Gini score and 1 − coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions) | the wrapper's `mean` |
-| `tailcal_occ_<u>`, `tailcal_ks_<u>` | tail calibration errors at u = q99, cond, max (not proper scores, see below) | native |
+| `tailcal_occ_<u>`, `tailcal_ks_<u>` | tail calibration errors at u = q99 (not proper scores, see below) | native |
 
 **Threshold-weighted CRPS** (Gneiting & Ranjan, 2011):
 
@@ -73,8 +72,6 @@ This equals the CRPS of max(Y, u) at max(y, u). It is computed exactly on the na
 Why the weight does not grow with z: a weight that grows into the tail, for example w(z) = z, makes the score infinite for heavy-tailed outcomes. Brehmer & Strokorb (2019) show that no weight lets an expected score detect the tail index.
 
 **Smooth weight.** With the indicator weight, forecasts that agree above u cannot be told apart, whatever they do below u. Lerch et al. (2017, §2.4) therefore suggest a CDF-based weight such as w(z) = Φ((z − u)/σ). `twcrps_q99_smooth` uses it at u = q0.99, with σ = q0.99 − q0.95 of the training targets, a tail width in units of y. On each linear piece of F the integrand is a quadratic times Φ. Above u + 8σ the weight is 1 to within 10⁻¹⁵ and the indicator twCRPS is used; below u − 8σ the weight is dropped. In between, flat pieces use the closed-form antiderivative and steep, short pieces an 8-point Gauss–Legendre rule, because the closed form cancels badly for steep pieces. It matches numerical integration, also with narrow bins far from u, and reproduces `twcrps_q99` as σ → 0 (tested). The choice of σ is a convention; Allen (2023, §4.1) calls it "somewhat arbitrary".
-
-**Why there is no `twcrps_max`.** At u = max(y_train) about 50 of the 50 000 test rows lie above u. For the other rows the score is ∫_u^∞ (1 − F)² dz, which does not depend on y and is lower for a lighter tail. Lerch et al. (2017, §3.4) show the limit case: for a threshold above all outcomes, the scores "are solely determined by the respective tail probabilities, with the lighter tailed forecast distribution receiving the better score". In an earlier run this score was the only tail score without a significant omnibus test. The max threshold is kept for the calibration diagnostics, which ask the direct question: does the model put the right mass beyond its training range?
 
 **CRTS at α = 1.01.** The main track's continuous ranked Tsallis score, at its order closest to the log score (α = 2 is the CRPS). It is built like the CRPS: a proper score for the binary event {y ≤ z} is integrated over all thresholds z, which keeps it proper (Gneiting & Raftery, 2007, eq. 49; Matheson & Winkler, 1976). The binary score comes from the Savage representation (Gneiting & Raftery, 2007, eq. 12) with the convex function G(p) = (p^α + (1 − p)^α − 1) / (α(α − 1)), which is −1/α times the Tsallis (1988) entropy of order α of the pair (p, 1 − p). Written as a loss, with F the forecast CDF:
 
@@ -129,7 +126,7 @@ with mid-ranks and cl(y) the index of y among its sorted unique values. CPA is t
 
 ## Tail calibration diagnostics
 
-Scores rank models; they do not say how a model is wrong in the tail. The track therefore also records the two tail calibration diagnostics of Allen, Koh, Segers & Ziegel (2025), at u = q0.99, u(x) and max(y_train):
+Scores rank models; they do not say how a model is wrong in the tail. The track therefore also records the two tail calibration diagnostics of Allen, Koh, Segers & Ziegel (2025), at u = q0.99:
 - **Occurrence ratio** = (test rows above u) / Σ (1 − F(u)) over all test rows. 1 is calibrated. Above 1, the model predicts too few exceedances; infinite means it puts no mass above u at all.
 - **Severity**: for the rows above u, the excess PIT (F(y) − F(u)) / (1 − F(u)) should be uniform; its Kolmogorov–Smirnov distance from uniform measures the error. A forecast with no mass above u gets excess PIT 1.
 
@@ -137,7 +134,7 @@ Each draw gives two calibration errors per threshold, which the leaderboard rank
 - `tailcal_occ_<u>` = |O − E| / (O + E) = tanh(|log(O/E)| / 2), with O the observed and E the predicted number of exceedances. It is 1 for a model with no mass above u.
 - `tailcal_ks_<u>` = the KS distance of the excess PITs from uniform.
 
-They are NaN when fewer than 20 test rows lie above u. They are not proper scores: tail calibration "does not allow for comparison" of miscalibrated forecasts (Allen et al. 2025, §6), and the climatological forecast is calibrated too. Read their ranks next to twCRPS and FZ0, not instead of them. Calibration at u = max(y_train) is ranked, but no score is (see below).
+They are NaN when fewer than 20 test rows lie above u. They are not proper scores: tail calibration "does not allow for comparison" of miscalibrated forecasts (Allen et al. 2025, §6), and the climatological forecast is calibrated too. Read their ranks next to twCRPS and FZ0, not instead of them.
 
 `autorank_leaderboard.py` ranks them like the scores.
 
@@ -183,7 +180,7 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 - *Held-out rows.* The 50 000 test rows are disjoint from every training set. The bootstrap resamples the one sample it also evaluates on.
 - *The m/N condition still matters, for two reasons:*
   - Draws overlap. Two draws share a fraction n/N of their rows, where N is the pool size (at least 110 000 rows here). At n ≤ 1 000 that is below 1%, so the 10 draws are close to independent.
-  - The test set must reach far beyond the training set. With 50 000 test rows, the test tail goes 100× past the training set's 1/n at n = 500, but only 5× at n = 10 000. At n = 10 000 a draw has about 5 test rows above the training max, so the max-threshold diagnostics are noisy there.
+  - The test set must reach far beyond the training set. With 50 000 test rows, the test tail goes 100× past the training set's 1/n at n = 500, but only 5× at n = 10 000.
 
 ## Code
 

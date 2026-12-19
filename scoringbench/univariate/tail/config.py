@@ -31,7 +31,8 @@ N_DRAWS: int = 10           # context draws per dataset; stored as ``fold``
 N_TEST: int = 50_000        # fixed test rows, disjoint from every context
 SCORE_CHUNK: int = 2_000    # test rows scored at once, to bound memory; prediction is one call per model
 MIN_EXCEEDANCES: int = 20   # a threshold score of a draw is NaN when fewer test rows lie above the threshold
-SCORED_THRESHOLDS = ("q99", "cond")   # twCRPS thresholds; max(y_train) only gets the calibration diagnostics
+SCORED_THRESHOLDS = ("q99", "cond")     # twCRPS thresholds
+CALIBRATION_THRESHOLDS = ("q99",)       # tailcal_occ_<u>, tailcal_ks_<u>
 
 # A short line-up of MODELS keys, so a full run stays affordable: two TabPFN versions, another
 # in-context learner, and two tree/boosting baselines with a quantile and a parametric (Gaussian) tail.
