@@ -21,7 +21,7 @@ from sklearn.model_selection import KFold
 
 from . import config as tcfg
 from .metrics import (calibration_errors, excess_crps, fz0_shift, mean_scores, mixture_hill, orient, pareto_log_loss,
-                      relative_error, stop_loss, survival_log_integral, tail_calibration, tail_scores)
+                      survival_log_integral, tail_calibration, tail_scores)
 from ..cv import run_fold
 from ..datasets import load_dataset
 from ..discreteness import target_discreteness
@@ -59,16 +59,14 @@ def reference_u(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame, q:
 
 
 def tail_calibration_columns(cal: dict) -> dict[str, float]:
-    """tailcal_occurrence_<side>_<u>, tailcal_severity_<side>_<u> and tailcal_sl_<side>_<u> (observed vs predicted total
-    excess beyond u) of one draw; NaN when fewer than MIN_EXCEEDANCES test rows
-    lie beyond u."""
+    """tailcal_occurrence_<side>_<u> and tailcal_severity_<side>_<u> of one draw; NaN when fewer than
+    MIN_EXCEEDANCES test rows lie beyond u."""
     out = {}
     for name, c in cal.items():
         occ, ks = calibration_errors(c["n_exc"], c["expected"], c["pit"])
         few = c["n_exc"] < tcfg.MIN_EXCEEDANCES
         out[f"tailcal_occurrence_{name}"] = float("nan") if few else occ
         out[f"tailcal_severity_{name}"] = float("nan") if few else ks
-        out[f"tailcal_sl_{name}"] = float("nan") if few else relative_error(c["excess"], c["expected_excess"])
     return out
 
 
@@ -169,7 +167,7 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
         dist = model.predict_distribution(X_test)
         predict_time = time.perf_counter() - t0
         parts = []
-        cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": [], "excess": 0.0, "expected_excess": 0.0}
+        cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": []}
                for k in tcfg.CALIBRATION_THRESHOLDS}
         os_ = order_statistics(np.asarray(y_test, dtype=float))
         for s in range(0, len(y_test), chunk):
@@ -182,8 +180,6 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
                 e, p, yy, uu = orient(nat.bin_edges, nat.probas, y_test[rows], thresholds[k][rows], k.split("_")[0])
                 sf, pit = tail_calibration(e, p, yy, uu)
                 cal[k]["expected"] += float(sf.sum())
-                cal[k]["excess"] += float(np.maximum(yy - uu, 0.0).sum())
-                cal[k]["expected_excess"] += float(stop_loss(e, p, uu).sum())
                 cal[k]["pit"] += pit[~np.isnan(pit)].tolist()
             if os_ is not None:
                 accumulate_order_statistics(os_, nat.bin_edges, nat.probas, np.asarray(y_test[rows], dtype=float))
@@ -191,7 +187,7 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
         for name in tcfg.SCORED_THRESHOLDS:
             if n_exc[name] < tcfg.MIN_EXCEEDANCES:   # too few test rows beyond u to tell models apart
                 for k in metrics:
-                    if k.startswith((f"twcrps_{name}", f"twcrts_{name}", f"sl_{name}")):
+                    if k.startswith((f"twcrps_{name}", f"twcrts_{name}")):
                         metrics[k] = float("nan")
         for side, name in tcfg.FZ0_THRESHOLDS.items():
             if n_exc[name] < tcfg.MIN_EXCEEDANCES:

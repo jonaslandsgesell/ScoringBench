@@ -63,7 +63,7 @@ Each gets a 90% bootstrap interval. A dataset is kept when both lower bounds are
 | rossmann_store_sales | +0.04 [−0.00, 0.07] | −0.01 [−0.02, 0.01] | dropped: exponential tail |
 | medical_charges | −0.02 [−0.10, 0.05] | +0.05 [0.00, 0.10] | dropped: exponential tail |
 
-ξ ≥ 1 (NOAA, Australian vehicle insurance) means an infinite mean, and ξ ≥ 1/2 an infinite variance. On such datasets the expected values of `sl`, `tailcal_sl`, the Tweedie deviances and FZ0 are infinite or their test-set means converge slowly; read those columns with care there.
+ξ ≥ 1 (NOAA, Australian vehicle insurance) means an infinite mean, and ξ ≥ 1/2 an infinite variance. On such datasets the expected values of the Tweedie deviances and FZ0 are infinite or their test-set means converge slowly; read those columns with care there.
 
 Thresholds come from the training rows of each draw only, and are the same for every model. Each is named `<side>_<u>`:
 - `right_q99` = q0.99(y_train): about 1% of the test rows lie above it. Scored and diagnosed.
@@ -85,16 +85,14 @@ Each is computed on every test row. The scores are proper (or, for the mean, str
 | `twcrps_right_q99`, `twcrps_right_cond` | threshold-weighted CRPS, indicator weight, tail above u | native (like `crps`) | Gneiting & Ranjan (2011) |
 | `twcrps_right_q99_smooth` | threshold-weighted CRPS, weight Φ((z − u)/σ) at u = q0.99 | native | Gneiting & Ranjan (2011); weight from Lerch et al. (2017, §2.4) |
 | `twcrts_right_q99`, `twcrts_right_cond` | threshold-weighted CRTS at α = 1.01, indicator weight | native | Gneiting & Raftery (2007, eq. 49), Gneiting & Ranjan (2011) |
-| `sl_right_q99`, `sl_right_cond` | squared error of the excess (y − u)₊ against the forecast's stop-loss premium E_F[(Y − u)₊] | native | Gneiting (2011, Thm. 7) |
 | `fz0_right` | FZ0 score of (VaR, ES) at τ = 0.99 | native | Fissler & Ziegel (2016); Patton, Ziegel & Chen (2019) |
-| `twcrps_left_q01`, `twcrps_left_cond`, `twcrps_left_q01_smooth`, `twcrts_left_q01`, `twcrts_left_cond`, `sl_left_q01`, `sl_left_cond`, `fz0_left` | the same for the tail below u: thresholds q0.01 and u(x) at 0.05, (VaR, ES) at 0.01 | native | as for the right tail |
+| `twcrps_left_q01`, `twcrps_left_cond`, `twcrps_left_q01_smooth`, `twcrts_left_q01`, `twcrts_left_cond`, `fz0_left` | the same for the tail below u: thresholds q0.01 and u(x) at 0.05, (VaR, ES) at 0.01 | native | as for the right tail |
 | `brier_atom`, `log_atom` | multiclass Brier and log score of the forecast mass on the point masses of the training targets (see below) | native | Brier (1950); Good (1952); Gneiting & Raftery (2007) |
 | `crps` | the main track's CRPS, as a bulk guardrail | native | Matheson & Winkler (1976); Gneiting & Raftery (2007) |
 | `crts_alpha_1.01` | the main track's CRTS at α = 1.01, unweighted | native (main track padding) | Gneiting & Raftery (2007, eqs. 12 and 49) |
 | `tweedie_p0`, `tweedie_p1.2`, `tweedie_p1.5`, `tweedie_p1.8` | Tweedie deviance of the predicted mean (scoring function for the mean, see below) | the wrapper's `mean` | Jørgensen (1997); consistency: Gneiting (2011) |
 | `one_minus_gini`, `one_minus_cpa` | 1 − Gini score and 1 − coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions) | the wrapper's `mean` | Wüthrich (2023), Brauer & Wüthrich (2025); Gneiting & Walz (2022) |
 | `tailcal_occurrence_<side>_<u>`, `tailcal_severity_<side>_<u>` | occurrence and severity tail calibration errors at `right_q99` and `left_q01` (not proper scores, see below) | native | Allen, Koh, Segers & Ziegel (2025) |
-| `tailcal_sl_<side>_<u>` | calibration error of the total excess beyond u against the total predicted stop-loss premium (not a proper score, see below) | native | this track; stop-loss premium: Kaas et al. (2008) |
 | `pareto_logs_right` | Pareto log score of the test set's normalized upper order statistics under the Pareto index γ of the forecast's marginal mixture (proper for γ only, see below) | native, Pareto pieces in the tail | Bladt & Øhlenschlæger (2026, Remark 3.1, first choice; Remark 4.9) |
 | `excess_crps_right` | CRPS of each row's forecast law of Y/t given Y > t, on the rows above t = Y_(N−k) | native, Pareto pieces in the tail | Bladt & Øhlenschlæger (2026, Remarks 3.1 and 3.2); conditional scoring: Holzmann & Klar (2017) |
 
@@ -129,12 +127,6 @@ A simulation with a Pareto truth shows all four (figure in [CRTS under very heav
     twCRTS_α(F, y) = ∫ d_α(1{y ≤ z}, F(z)) 1{z > u} dz,   α = 1.01
 
 Integrating a proper binary score over thresholds with a nonnegative weight gives a proper score (Gneiting & Raftery, 2007, eq. 49); the indicator weight is that of Gneiting & Ranjan (2011). It is exact on the native piecewise-linear CDF. With u = −∞ it reproduces `crts_alpha_1.01`, and at α = 2 it equals `twcrps` (tested, also against numerical integration). As with CRTS, a test row beyond the forecast's support costs 1/(α − 1) = 100 per unit length, and the heavy-tail caveats above apply.
-
-**Stop-loss score** (`sl_<side>_<u>`). The stop-loss premium of a forecast is the expected excess above u, E_F[(Y − u)₊] = ∫_u^∞ (1 − F(z)) dz, the price of a reinsurance layer above u (Kaas et al., 2008). The score is
-
-    sl(F, y) = ((y − u)₊ − E_F[(Y − u)₊])²
-
-It is the squared error of a mean of the transformed outcome (y − u)₊, so it is strictly consistent for that premium (Gneiting, 2011, Thm. 7). It scores the mean excess above u, where twCRPS and twCRTS score the law above u and Tweedie the overall mean. The premium is computed exactly on the native piecewise-linear CDF. Two limits: it needs E[(Y − u)₊] < ∞, and its mean over test rows converges slowly unless E[(Y − u)₊²] < ∞; for tails with P(Y > y) ~ y^(−a) that means a > 1 and a > 2.
 
 **FZ0 for (VaR, ES)** (Fissler & Ziegel, 2016; Patton, Ziegel & Chen, 2019). This scores two numbers, v = VaR_0.99 and e = ES_0.99 = E[Y | Y > v], not a density:
 
@@ -190,9 +182,6 @@ Scores rank models; they do not say how a model is wrong in the tail. The track 
 Each draw gives two calibration errors per threshold, which the leaderboard ranks like the main track's `amce`. Both are 0 when calibrated and lie in [0, 1]. Mapping the ratio to an error is the track's convention, not the paper's:
 - `tailcal_occurrence_<side>_<u>` = |O − E| / (O + E) = tanh(|log(O/E)| / 2), with O the observed and E the predicted number of exceedances, so O/E is the occurrence ratio. It is 1 for a model with no mass above u.
 - `tailcal_severity_<side>_<u>` = the KS distance of the excess PITs from uniform.
-
-The track adds a third error of the same form, which is not in Allen et al.:
-- `tailcal_sl_<side>_<u>` = |O − E| / (O + E), with O = Σ (y − u)₊ the observed total excess beyond u and E = Σ E_F[(Y − u)₊] the predicted total, over all test rows. It checks the mean excess as `tailcal_occurrence` checks the exceedance count. It needs E[(Y − u)₊] < ∞, like `sl`.
 
 They are NaN when fewer than 20 test rows lie beyond u. They are not proper scores: for miscalibrated forecasts the framework "does not allow for comparison between different forecasts" (Allen et al. 2025, Sec. 6), and the climatological forecast is calibrated too. Read their ranks next to twCRPS and FZ0, not instead of them.
 
@@ -271,7 +260,7 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 | file | content |
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
-| `metrics.py` | `orient` (the reflection for the left tail), `twcrps`, `twcrps_smooth`, `twcrts`, `stop_loss`, `tail_calibration`, `relative_error`, `calibration_errors`, `survival_log_integral`, `mixture_hill`, `pareto_log_loss`, `excess_crps`, `var_es`, `fz0`, `main_track_crts`, `atom_scores`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
+| `metrics.py` | `orient` (the reflection for the left tail), `twcrps`, `twcrps_smooth`, `twcrts`, `tail_calibration`, `relative_error`, `calibration_errors`, `survival_log_integral`, `mixture_hill`, `pareto_log_loss`, `excess_crps`, `var_es`, `fz0`, `main_track_crts`, `atom_scores`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
 | `runner.py` | split, draws, thresholds, one prediction per model scored in chunks, resume |
 | `figures.py` | the three figures above (`python -m scoringbench.univariate.tail.figures`) |
 | `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, draw 0), then `plot --output_dir DIR` |
@@ -314,7 +303,6 @@ Simulated data from a Pareto law, P(Y > y) = y^(−a). Panels a and b show what 
 - Holzmann, H. & Klar, B. (2017). Focusing on regions of interest in forecast evaluation. *Ann. Appl. Statist.* 11(4), 2404–2431.
 - Jørgensen, B. (1997). *The Theory of Dispersion Models*. Chapman & Hall.
 - Juutilainen, I., Tamminen, S. & Röning, J. (2012). Exceedance probability score: a novel measure for comparing probabilistic predictions. *J. Stat. Theory Pract.* 6(3), 452–467.
-- Kaas, R., Goovaerts, M., Dhaene, J. & Denuit, M. (2008). *Modern Actuarial Risk Theory*, 2nd ed. Springer.
 - Lerch, S., Thorarinsdottir, T., Ravazzolo, F. & Gneiting, T. (2017). Forecaster's dilemma: extreme events and forecast evaluation. *Statist. Sci.* 32, 106–127.
 - Matheson, J. & Winkler, R. (1976). Scoring rules for continuous probability distributions. *Management Science* 22, 1087–1096.
 - Patton, A., Ziegel, J. & Chen, R. (2019). Dynamic semiparametric models for expected shortfall (and Value-at-Risk). *J. Econometrics* 211, 388–413.

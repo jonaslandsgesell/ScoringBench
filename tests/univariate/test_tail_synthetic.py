@@ -178,7 +178,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
                                                   ("left", ("_q01", "_q01_smooth", "_cond")))
                 for s, u in [(r, x) for r in ("twcrps", "twcrts") for x in us if r == "twcrps" or "smooth" not in x]
                 + [("fz0", "")]}
-        cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity", "sl") for t in ("right_q99", "left_q01")}
+        cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity") for t in ("right_q99", "left_q01")}
         assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
                              "pareto_logs_right", "excess_crps_right",
                              "one_minus_cpa"} <= set(d.columns), m

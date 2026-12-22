@@ -8,9 +8,6 @@ scoring only the exceedances is improper (the forecaster's dilemma, Lerch et al.
 * ``twcrps_smooth``: the same with the smooth weight Φ((z - u)/σ) (Lerch et al. 2017, §2.4), exact.
 * ``twcrts``: threshold-weighted CRTS, ``∫_u^∞ s_α(F(z), 1{y <= z}) dz`` with the main track's Tsallis integrand
   s_α. In the tail it charges a missing tail probability about linearly (KL-like), twcrps only quadratically.
-* ``sl``: squared error of the excess (y - u)_+ against the forecast's stop-loss premium E_F[(Y - u)_+]
-  (the expected loss of a layer above u). A mean of a transformed target, so strictly consistent for that premium
-  (Gneiting 2011). It scores the tail MEAN; twcrps and twcrts score the tail shape, and Tweedie the overall mean.
 * ``fz0``: FZ0 score of (VaR, ES) at level tau (Fissler & Ziegel 2016; Patton, Ziegel & Chen 2019),
   on y + c, where the shift c > 0 comes from the training targets so that ES + c > 0.
 
@@ -107,20 +104,6 @@ def _int_1mF2_above(e: np.ndarray, c: np.ndarray, x: np.ndarray) -> np.ndarray:
     right, dr = e[rows, j], d[rows, j]
     dx = 1.0 - F
     part = tail[rows, j] + (right - x) * (dx ** 2 + dx * dr + dr ** 2) / 3
-    return np.where(k >= e.shape[1], 0.0, part)
-
-
-def stop_loss(edges, probas, u: np.ndarray) -> np.ndarray:
-    """Per-row stop-loss premium E_F[(Y - u)_+] = ∫_u^∞ (1 - F(z)) dz, exact for the piecewise-linear CDF."""
-    e, c = _grid(edges, probas)
-    u = np.asarray(u, dtype=np.float64)
-    rows = np.arange(len(u))
-    d = 1.0 - c
-    full = np.diff(e, axis=1) * (d[:, :-1] + d[:, 1:]) / 2
-    tail = np.concatenate([np.cumsum(full[:, ::-1], axis=1)[:, ::-1], np.zeros((len(u), 1))], axis=1)
-    k, F = _cdf(e, c, u)
-    j = np.clip(k, 0, e.shape[1] - 1)   # first edge > u
-    part = tail[rows, j] + (e[rows, j] - u) * ((1.0 - F) + d[rows, j]) / 2
     return np.where(k >= e.shape[1], 0.0, part)
 
 
@@ -448,7 +431,7 @@ def tail_scores(dist: DistributionPrediction, y: np.ndarray, thresholds: dict[st
                 shifts: dict[str, float], sigmas: dict[str, float],
                 atoms: list[tuple[float, float]]) -> dict[str, np.ndarray]:
     """Per-row scores: crps, crts_alpha_1.01, the atom scores, and for each tail side:
-    twcrps_<side>_<u>, twcrts_<side>_<u> (α = CRTS_ALPHA) and sl_<side>_<u> for every threshold named "<side>_<u>",
+    twcrps_<side>_<u> and twcrts_<side>_<u> (α = CRTS_ALPHA) for every threshold named "<side>_<u>",
     twcrps_<side>_<u>_smooth for every entry of
     ``sigmas`` (NaN when its σ is not positive), and fz0_<side> for every side in ``shifts``.
     """
@@ -460,7 +443,6 @@ def tail_scores(dist: DistributionPrediction, y: np.ndarray, thresholds: dict[st
         args = orient(nat.bin_edges, nat.probas, y, u, name.split("_")[0])
         out[f"twcrps_{name}"] = twcrps(*args)
         out[f"twcrts_{name}"] = twcrts(*args, CRTS_ALPHA)
-        out[f"sl_{name}"] = (np.maximum(args[2] - args[3], 0.0) - stop_loss(args[0], args[1], args[3])) ** 2
     for name, sigma in sigmas.items():
         args = orient(nat.bin_edges, nat.probas, y, thresholds[name], name.split("_")[0])
         out[f"twcrps_{name}_smooth"] = twcrps_smooth(*args, sigma) if sigma > 0 else np.full(len(y), np.nan)

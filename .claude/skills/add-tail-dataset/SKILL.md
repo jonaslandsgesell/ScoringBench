@@ -56,7 +56,7 @@ Both are valid for every sign of ξ and come with a 90% bootstrap interval. The 
 targets). Ties widen the intervals but do not bias them. Mention it in the README row.
 
 ξ ≥ 1 means an infinite mean, and ξ ≥ 1/2 an infinite variance. Such a dataset is allowed, but say in the
-README that its mean-based columns (`sl`, `tailcal_sl`, Tweedie, FZ0) have no finite expectation there.
+README that its mean-based columns (Tweedie, FZ0) have no finite expectation there.
 
 ## Step 4: Size and leaks
 
