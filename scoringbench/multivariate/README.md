@@ -114,7 +114,7 @@ with `--source`. They return the same `(X, Y)` contract (`Y` has columns
 
 | `--source` | How the `d` targets are built |
 | --- | --- |
-| `scoringbench` | **Default:** real multi-target datasets from the [`multitarget_datasets`](https://github.com/jonaslandsgesell/multitarget_datasets) git submodule (`scoringbench/multivariate/multitarget_datasets`) whose `description.json` has `has_conditional_multitarget_dependence: true` — the dataset repository's model-free KCI + residual distance-correlation screen at d=2. 49/31/17/9 datasets at d=2/3/5/10. Only the i.i.d. collection (`data/`) is used: the repository's experimental non-i.i.d. datasets (`dependent_datasets/`, group labels or a creator-prescribed split) are not loaded, so every dataset is cross-validated with a shuffled `KFold`. |
+| `scoringbench` | **Default:** real multi-target datasets from the [`multitarget_datasets`](https://github.com/jonaslandsgesell/multitarget_datasets) git submodule (`scoringbench/multivariate/multitarget_datasets`) whose `description.json` has `has_conditional_multitarget_dependence: true` — the dataset repository's model-free KCI + residual distance-correlation screen over all targets. Only the i.i.d. collection (`data/`) is used: the repository's experimental non-i.i.d. datasets (`dependent_datasets/`, group labels or a creator-prescribed split) are not loaded, so every dataset is cross-validated with a shuffled `KFold`. |
 | `promoted_scoringbench` | Univariate ScoringBench datasets with the most conditionally dependent features promoted to targets (`scripts/promote_targets`). |
 | `synthetic` | Nonlinear conditional means plus feature-independent, jointly sampled R-vine residuals (see below). |
 
