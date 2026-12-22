@@ -5,6 +5,12 @@ The multivariate benchmark evaluates **purely sample-based** models on
 from draws (energy score, variogram score, Dawid-Sebastiani), plus a
 sample-based highest-density-region (HDR) coverage diagnostic.
 
+In every fold, each target is standardized with the mean and standard deviation
+of the training fold, and all models are fit and scored on that scale. Without
+it, the energy and variogram scores are dominated by the target with the
+largest scale and lose the dependence between targets. A fixed map per target
+keeps every score proper (transformation principle, Pic et al. 2025).
+
 Everything lives under `scoringbench/multivariate/`; edit
 `scoringbench/multivariate/models.py` (`MODELS`) to add / swap models.
 

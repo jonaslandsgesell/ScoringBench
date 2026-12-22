@@ -42,6 +42,20 @@ def _impute_inplace(X_train: pd.DataFrame, X_test: pd.DataFrame) -> None:
         X_test[categorical_cols] = imp.transform(X_test[categorical_cols])
 
 
+def _standardize_targets(Y_train: pd.DataFrame, Y_test: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Standardize each target with the mean and standard deviation of the training fold.
+
+    Without this, the Energy and Variogram Scores are dominated by the target with
+    the largest scale and lose the dependence between targets. The map is fixed
+    per fold and does not use the test targets, so the scores stay proper.
+    """
+    mean = Y_train.mean(axis=0)
+    std = Y_train.std(axis=0, ddof=0)
+    if (std == 0).any():
+        raise ValueError(f"Targets constant in the training fold: {list(std.index[std == 0])}")
+    return (Y_train - mean) / std, (Y_test - mean) / std
+
+
 def run_fold(
     X_train: pd.DataFrame,
     X_test: pd.DataFrame,
@@ -55,9 +69,11 @@ def run_fold(
     Each factory returns a fresh :class:`MultivariateWrapper`. Models emit a
     ``MultivariateSamplePrediction`` via ``predict_ensemble``; scoring is done
     on those draws directly. Models without predictive samples are reported as
-    failures, like other fit or prediction errors.
+    failures, like other fit or prediction errors. All models are fit and scored
+    on targets standardized with the training fold's mean and standard deviation.
     """
     _impute_inplace(X_train, X_test)
+    Y_train, Y_test = _standardize_targets(Y_train, Y_test)
 
     y_test_np = np.asarray(Y_test, dtype=np.float64)
     if y_test_np.ndim == 1:
