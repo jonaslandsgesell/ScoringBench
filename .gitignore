@@ -25,3 +25,5 @@ scripts/promote_targets/results/
 
 # Tail track: zero-inflated datasets built locally (scripts/export_data_foundry_tail.py)
 data/tail_zero_inflated/
+
+.DS_Store
