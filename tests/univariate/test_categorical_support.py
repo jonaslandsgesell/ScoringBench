@@ -64,6 +64,7 @@ EXPECTED_FLAGS = {
     ("limix", "LimiXWrapper"): False,
     ("exaonetabular_wrapper", "EXAONETabularWrapper"): False,
     ("exaonetabular_v1_5", "EXAONETabularV15Wrapper"): True,
+    ("tabpoint", "TabPOINTWrapper"): True,
     ("xgb_vector", "XGBVectorWrapper"): False,
     ("xgb_vector", "XGBQuantileVectorWrapper"): False,
     ("xgblss_wrapper", "XGBLSSWrapper"): True,
