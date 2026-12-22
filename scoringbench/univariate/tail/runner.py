@@ -20,8 +20,8 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import KFold
 
 from . import config as tcfg
-from .metrics import (calibration_errors, fz0_shift, mean_scores, orient, relative_error, stop_loss, tail_calibration,
-                      tail_scores)
+from .metrics import (calibration_errors, excess_crps, fz0_shift, mean_scores, mixture_hill, orient, pareto_log_loss,
+                      relative_error, stop_loss, survival_log_integral, tail_calibration, tail_scores)
 from ..cv import run_fold
 from ..datasets import load_dataset
 from ..discreteness import target_discreteness
@@ -70,6 +70,41 @@ def tail_calibration_columns(cal: dict) -> dict[str, float]:
         out[f"tailcal_severity_{name}"] = float("nan") if few else ks
         out[f"tailcal_sl_{name}"] = float("nan") if few else relative_error(c["excess"], c["expected_excess"])
     return out
+
+
+def order_statistics(y: np.ndarray) -> dict | None:
+    """Thresholds t_k = Y_(N-k) and Hill estimates of the test outcomes at k = N · BO_K_FRACTIONS, with accumulators
+    for the forecasts; None when no t_k is positive (the normalized ratios Y/t need t > 0)."""
+    ys = np.sort(y)[::-1]
+    ks = [k for k in (int(f * len(y)) for f in tcfg.BO_K_FRACTIONS) if ys[k] > 0]
+    if not ks:
+        return None
+    t = {k: float(ys[k]) for k in ks}
+    z = np.geomspace(min(t.values()) * 1e-3, ys[0] * 1e3, 800)   # wide enough to hold every forecast's quantiles
+    return {"t": t, "hill": {k: float(np.mean(np.log(ys[:k] / ys[k]))) for k in ks},
+            "n_above": {k: int((y > t[k]).sum()) for k in ks}, "z": z,
+            "S": np.zeros(len(z)), "I": np.zeros(len(z)), "crps": dict.fromkeys(ks, 0.0)}
+
+
+def accumulate_order_statistics(os_: dict, edges, probas, y: np.ndarray) -> None:
+    """Add one chunk of test rows to the accumulators of :func:`order_statistics`."""
+    S, I = survival_log_integral(edges, probas, os_["z"])
+    os_["S"] += S.sum(axis=0)
+    os_["I"] += I.sum(axis=0)
+    for k, t in os_["t"].items():
+        above = y > t
+        if above.any():
+            os_["crps"][k] += float(excess_crps(edges, probas, y, t)[above].sum())
+
+
+def order_statistic_columns(os_: dict | None, n: int) -> dict[str, float]:
+    """pareto_logs_right and excess_crps_right, each the mean over the k of BO_K_FRACTIONS."""
+    if os_ is None:
+        return {"pareto_logs_right": float("nan"), "excess_crps_right": float("nan")}
+    S, I = os_["S"] / n, os_["I"] / n
+    logs = [pareto_log_loss(mixture_hill(os_["z"], S, I, k / n), os_["hill"][k]) for k in os_["t"]]
+    crps = [os_["crps"][k] / os_["n_above"][k] for k in os_["t"]]
+    return {"pareto_logs_right": float(np.mean(logs)), "excess_crps_right": float(np.mean(crps))}
 
 
 def draw_thresholds(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -136,6 +171,7 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
         parts = []
         cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": [], "excess": 0.0, "expected_excess": 0.0}
                for k in tcfg.CALIBRATION_THRESHOLDS}
+        os_ = order_statistics(np.asarray(y_test, dtype=float))
         for s in range(0, len(y_test), chunk):
             rows = slice(s, s + chunk)
             d = _rows(dist, rows)
@@ -149,6 +185,8 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
                 cal[k]["excess"] += float(np.maximum(yy - uu, 0.0).sum())
                 cal[k]["expected_excess"] += float(stop_loss(e, p, uu).sum())
                 cal[k]["pit"] += pit[~np.isnan(pit)].tolist()
+            if os_ is not None:
+                accumulate_order_statistics(os_, nat.bin_edges, nat.probas, np.asarray(y_test[rows], dtype=float))
         metrics = {k: float(np.mean(np.concatenate([p[k] for p in parts]))) for k in parts[0]}
         for name in tcfg.SCORED_THRESHOLDS:
             if n_exc[name] < tcfg.MIN_EXCEEDANCES:   # too few test rows beyond u to tell models apart
@@ -160,6 +198,7 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
                 metrics[f"fz0_{side}"] = float("nan")
         metrics.update(mean_scores(y_test, np.asarray(dist.mean, dtype=float), mu_floor))
         metrics.update(tail_calibration_columns(cal))
+        metrics.update(order_statistic_columns(os_, len(y_test)))
         return metrics, predict_time
     return evaluate
 

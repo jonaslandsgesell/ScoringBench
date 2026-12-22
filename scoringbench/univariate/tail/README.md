@@ -95,6 +95,8 @@ Each is computed on every test row. The scores are proper (or, for the mean, str
 | `one_minus_gini`, `one_minus_cpa` | 1 − Gini score and 1 − coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions) | the wrapper's `mean` | Wüthrich (2023), Brauer & Wüthrich (2025); Gneiting & Walz (2022) |
 | `tailcal_occurrence_<side>_<u>`, `tailcal_severity_<side>_<u>` | occurrence and severity tail calibration errors at `right_q99` and `left_q01` (not proper scores, see below) | native | Allen, Koh, Segers & Ziegel (2025) |
 | `tailcal_sl_<side>_<u>` | calibration error of the total excess beyond u against the total predicted stop-loss premium (not a proper score, see below) | native | this track; stop-loss premium: Kaas et al. (2008) |
+| `pareto_logs_right` | Pareto log score of the test set's normalized upper order statistics under the Pareto index γ of the forecast's marginal mixture (proper for γ only, see below) | native, Pareto pieces in the tail | Bladt & Øhlenschlæger (2026, Remark 3.1, first choice; Remark 4.9) |
+| `excess_crps_right` | CRPS of each row's forecast law of Y/t given Y > t, on the rows above t = Y_(N−k) | native, Pareto pieces in the tail | Bladt & Øhlenschlæger (2026, Remarks 3.1 and 3.2); conditional scoring: Holzmann & Klar (2017) |
 
 **Threshold-weighted CRPS** (Gneiting & Ranjan, 2011):
 
@@ -196,6 +198,30 @@ They are NaN when fewer than 20 test rows lie beyond u. They are not proper scor
 
 `autorank_leaderboard.py` ranks them like the scores.
 
+## Scores on the upper order statistics
+
+**Punchline: change what is scored, not the score.** Brehmer & Strokorb (2019) forbid separating tail indices by the expected score of a forecast F on an outcome Y: there the tail index is a max-functional of F, and a forecast with the wrong index can come arbitrarily close to the optimal score (see [below](#why-it-scores-finite-levels-and-not-the-tail-index)). Bladt & Øhlenschlæger (2026) score something else: the normalized exceedances Y_(N−i+1) / Y_(N−k). As the threshold rises, their law converges to a Pareto law fixed by the tail index alone. In that limit the tail index is no longer a max-functional of the forecast; it is **the parameter of the law being scored**. A strictly proper score then separates it: on a compact set of candidate indices, every index at least δ away from the truth has an expected score bounded away from the optimum (their Sec. 3). The price is that this holds only in the limit (k → ∞, k/N → 0, i.i.d. data in the Fréchet domain). At finite k it is an estimate with bias and variance, like the Hill estimator, which is exactly the log-score optimum (their Remark 4.9). So it does not contradict "not elicitable": it is the "not elicitable, but estimable" route, with a score on top.
+
+What the paper finds:
+- **Consistency and asymptotic normality** of the empirical score (1/k) Σ S(F, Y_(N−i+1)/Y_(N−k)), from residual estimation theory (Segers, 2001). This gives confidence intervals for score differences between two candidate indices.
+- **Score-optimal tail-index estimators are consistent.** The log score gives the Hill estimator. Energy-score estimators have about the same bias and variance as Hill (their Table 1, Fréchet, n = 10⁴, γ from 0.33 to 1.33).
+- **Ranking needs a large sample.** With true γ = 1 and Pareto candidates γ ∈ {0.8, 1, 1.2, 1.5}, the log score picks the true index reliably at n = 10⁵, for Fréchet data at every k/n and for Burr data only at small k/n. At n = 10³ and 10⁴ it often prefers 0.8 or 1.2 (their Figs. 1–2). Pre-asymptotic (non-Pareto) tails need smaller k/n.
+- **Scale heterogeneity barely matters.** Multiplying each observation by a scale in [1, 2] (a trend or a periodic pattern, a stand-in for covariates) changes the score curves little (Sec. 5.2). The theory does not cover this case.
+- **Read the score over a stable range of k, not at one k.** On the USAutoBI bodily injury claims (n = 1 340) they average over k = 10 to n/10: γ = 0.8 and 1 tie for first, then 1.3, 0.5, 0.3. Split by attorney involvement, claims without an attorney favor γ = 0.5, a lighter tail.
+
+How the track uses it: Bladt & Øhlenschlæger score a tail model on the normalized upper order statistics of the sample, Y_(N−i+1) / Y_(N−k) for i = 1..k, with a proper score against the model's tail law above Y_(N−k). The track follows them on the right tail, at k = N · {0.001, 0.002, 0.005, 0.01} (`BO_K_FRACTIONS`), and reports the mean over these k. With N = 50 000 test rows that is k = 50 to 500. The threshold t = Y_(N−k) is the (k+1)-th largest test outcome, and t > 0 is required.
+
+- `pareto_logs_right` is their first choice (Remark 3.1): the Pareto limit. Each model is reduced to one index γ: the Hill functional E[log(Y/q) | Y > q] of its marginal mixture over the test rows, at the mixture's own (1 − k/N)-quantile q. The normalized outcomes are scored with the Pareto log score, log γ + (1/γ + 1) · H, where H is the Hill estimate of the test set at k. The score is proper for γ and is minimized at γ = H (their Remark 4.9). It is not proper for the forecast: two models with the same marginal tail index get the same score, whatever they do with x.
+- `excess_crps_right` is their second choice: the forecast's own tail above t, F^t, scored with the CRPS (Remark 3.2). For each row with y > t, the CRPS of that row's law of Y/t given Y > t at y/t. Weighting by 1{y > t} and conditioning the forecast on the same event is proper (Holzmann & Klar, 2017). It scores only the conditional law above t, like the severity part of tail calibration. This is their finite-threshold variant: it compares forecasts at the level t, so the punchline above does not apply to it; it is a finite-level target like twCRPS.
+
+**The tail is read with Pareto pieces.** The native view is a histogram with uniform density inside each bin. In the tail, where bins span e.g. q0.995 to q0.999, that density puts extra mass at the far end of the bin. Both columns therefore read S = 1 − F between two positive edges as a Pareto piece, S ∝ x^(−g), fitted to S at the two edges. The quantiles at the edges are unchanged. On the synthetic GPD(0.5) case, the true law's Hill functional is 0.51; the uniform-density histogram gives 0.58, the Pareto pieces 0.51. Below the first positive edge and in the last bin the histogram is kept.
+
+**Caveats.**
+- Their theory assumes i.i.d. data in the Fréchet domain and no covariates (Remark 4.6). The test rows have covariates; `pareto_logs_right` uses the marginal only.
+- The CRPS of F^t has a finite mean only for γ < 1, and its test-set mean is asymptotically normal only for γ < 1/2. NOAA storm damage (ξ ≈ 1.45) and Australian vehicle insurance (ξ ≈ 1.05) are outside both; on these two read `excess_crps_right` with care.
+- Both columns are noisy at this k. On the synthetic GPD(0.5) case the true law beats the too-light forecast on `excess_crps_right` in 4 of 6 seeds, by less than the spread between seeds.
+- They are scores for γ and for the law above a random t, not for the whole forecast. Read them next to twCRPS, not instead of it.
+
 ## Why it scores finite levels and not the tail index
 
 **Asymptotic tail properties cannot be scored.** Brehmer & Strokorb (2019) call tail functionals such as the tail index, the extreme value index and the upper endpoint "max-functionals". They show that a non-constant max-functional is not elicitable. Their Theorem 5.4:
@@ -209,7 +235,7 @@ This holds for weighted rules too, and generalizes the result of Taillardat et a
 - exceedance probabilities and the conditional law above a fixed u, up to where the test set has outcomes;
 - (VaR, ES) at 0.99, which are jointly elicitable.
 
-The paper does not prescribe this design. It is our reading of where its negative result stops.
+The paper does not prescribe this design. It is our reading of where its negative result stops. `pareto_logs_right` is the one exception: it scores the Pareto limit of the normalized exceedances, where the index is a parameter (see [Scores on the upper order statistics](#scores-on-the-upper-order-statistics)).
 
 **Not elicitable does not mean not estimable.** Non-elicitability says only that no scoring function is minimized in expectation by the true tail index. It does not forbid a plug-in estimator that converges to it:
 - The Hill (1975) and Pickands (1975) estimators read the tail index from upper order statistics, or from a predictive distribution's quantiles at levels 1 − k/n, 1 − 2k/n, 1 − 4k/n. They converge in probability as n → ∞, k → ∞, k/n → 0. The Pickands estimator uses three upper quantiles at tail probabilities s, s/2, s/4: ξ̂ = log₂[(Q(1−s/4) − Q(1−s/2)) / (Q(1−s/2) − Q(1−s))]. It covers every sign of the index: heavy, exponential and bounded tails.
@@ -245,13 +271,13 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 | file | content |
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
-| `metrics.py` | `orient` (the reflection for the left tail), `twcrps`, `twcrps_smooth`, `twcrts`, `stop_loss`, `tail_calibration`, `relative_error`, `calibration_errors`, `var_es`, `fz0`, `main_track_crts`, `atom_scores`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
+| `metrics.py` | `orient` (the reflection for the left tail), `twcrps`, `twcrps_smooth`, `twcrts`, `stop_loss`, `tail_calibration`, `relative_error`, `calibration_errors`, `survival_log_integral`, `mixture_hill`, `pareto_log_loss`, `excess_crps`, `var_es`, `fz0`, `main_track_crts`, `atom_scores`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
 | `runner.py` | split, draws, thresholds, one prediction per model scored in chunks, resume |
 | `figures.py` | the three figures above (`python -m scoringbench.univariate.tail.figures`) |
 | `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, draw 0), then `plot --output_dir DIR` |
 | `scripts/fetch_tail_zero_inflated.sh`, `scripts/export_data_foundry_tail.py` | download, build and export the zero-inflated datasets to `data/tail_zero_inflated/` |
 | `scripts/tail_crts_heavy_tails.py` | the figure in [CRTS under very heavy tails](#crts-under-very-heavy-tails): Pareto simulations, exact expected gaps and production `compute_crts` |
-| `tests/univariate/test_tail_metrics.py` | quadrature checks (twCRPS with indicator and smooth weight, right and left tail; twCRTS), agreement with `crps`, atom scores, closed forms, calibration, row slicing; Tweedie against sklearn, Gini and CPA against AUC, Spearman, the pairwise form and Gneiting & Walz Table 1 |
+| `tests/univariate/test_tail_metrics.py` | quadrature checks (twCRPS with indicator and smooth weight, right and left tail; twCRTS), agreement with `crps`, the order-statistic integrals and the Pareto log score, atom scores, closed forms, calibration, row slicing; Tweedie against sklearn, Gini and CPA against AUC, Spearman, the pairwise form and Gneiting & Walz Table 1 |
 
 The track grew out of TailBench, a standalone benchmark of TabPFN v4 against v3.5 on the same datasets, which also has a synthetic suite with known tails; that suite is not ported here.
 
@@ -268,6 +294,7 @@ Simulated data from a Pareto law, P(Y > y) = y^(−a). Panels a and b show what 
 - Bickel, P. & Freedman, D. (1981). Some asymptotic theory for the bootstrap. *Ann. Statist.* 9, 1196–1217.
 - Bickel, P., Götze, F. & van Zwet, W. (1997). Resampling fewer than n observations: gains, losses, and remedies for losses. *Statist. Sinica* 7, 1–31.
 - Bickel, P. & Sakov, A. (2008). On the choice of m in the m out of n bootstrap and confidence bounds for extrema. *Statist. Sinica* 18, 967–985.
+- Bladt, M. & Øhlenschlæger, C. (2026). Scoring rules with normalized upper order statistics for tail inference. *ASTIN Bulletin*. doi:10.1017/asb.2026.10119.
 - Bracher, J., Ray, E., Gneiting, T. & Reich, N. (2021). Evaluating epidemic forecasts in an interval format. *PLoS Comput. Biol.* 17(2), e1008618.
 - Brauer, A. & Wüthrich, M. (2025). Gini score under ties and case weights. arXiv:2511.15446.
 - Brehmer, J. & Strokorb, K. (2019). Why scoring functions cannot assess tail properties. *Electron. J. Statist.* 13(2), 4015–4034.
@@ -284,6 +311,7 @@ Simulated data from a Pareto law, P(Y > y) = y^(−a). Panels a and b show what 
 - Gomes, M. I. & Oliveira, O. (2001). The bootstrap methodology in statistics of extremes: choice of the optimal sample fraction. *Extremes* 4, 331–358.
 - Good, I. J. (1952). Rational decisions. *J. Roy. Statist. Soc. B* 14, 107–114.
 - Hill, B. (1975). A simple general approach to inference about the tail of a distribution. *Ann. Statist.* 3, 1163–1174.
+- Holzmann, H. & Klar, B. (2017). Focusing on regions of interest in forecast evaluation. *Ann. Appl. Statist.* 11(4), 2404–2431.
 - Jørgensen, B. (1997). *The Theory of Dispersion Models*. Chapman & Hall.
 - Juutilainen, I., Tamminen, S. & Röning, J. (2012). Exceedance probability score: a novel measure for comparing probabilistic predictions. *J. Stat. Theory Pract.* 6(3), 452–467.
 - Kaas, R., Goovaerts, M., Dhaene, J. & Denuit, M. (2008). *Modern Actuarial Risk Theory*, 2nd ed. Springer.
@@ -293,6 +321,7 @@ Simulated data from a Pareto law, P(Y > y) = y^(−a). Panels a and b show what 
 - Pickands, J. (1975). Statistical inference using extreme order statistics. *Ann. Statist.* 3, 119–131.
 - Politis, D. & Romano, J. (1994). Large sample confidence regions based on subsamples under minimal assumptions. *Ann. Statist.* 22, 2031–2050.
 - Romano, Y., Patterson, E. & Candès, E. (2019). Conformalized quantile regression. *NeurIPS* 32.
+- Segers, J. (2001). Residual estimators. *J. Statist. Plann. Inference* 98, 15–27.
 - Segers, J. (2005). Generalized Pickands estimators for the extreme value index. *J. Statist. Plann. Inference* 128, 381–396.
 - Swanepoel, J. (1986). m out of n bootstrap for the maximum; cited via later reviews, not read directly.
 - Taillardat, M. et al. (2019). Result that the weighted CRPS cannot detect tail non-equivalence; cited as Brehmer & Strokorb cite it, not read directly.

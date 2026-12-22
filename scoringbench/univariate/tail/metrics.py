@@ -21,6 +21,20 @@ Y -> -Y (:func:`orient`); its column name says ``left``.
   elsewhere", where the intervals lie around the point masses of the training targets. Proper for the vector of
   probabilities the forecast puts on the intervals.
 
+On the normalized upper order statistics of the test set (Bladt & Øhlenschlæger 2026), right tail only, at
+k = N · BO_K_FRACTIONS with threshold t = Y_(N-k), the (k+1)-th largest test outcome:
+
+* ``pareto_logs_right``: each forecast is reduced to the Pareto index γ of its marginal mixture over the test rows,
+  the Hill functional at its own (1 - k/N)-quantile (:func:`survival_log_integral`, :func:`mixture_hill`); the
+  normalized outcomes Y_(N-i+1)/t, i = 1..k, are scored with the Pareto log score (:func:`pareto_log_loss`). Proper
+  for γ, not for the forecast; minimised by the Hill estimate of the test set.
+* ``excess_crps_right``: on the k rows above t, the CRPS of each row's forecast law of Y/t given Y > t
+  (:func:`excess_crps`). An exception to the rule above: it scores the conditional law above t only, like the
+  severity part of tail calibration, and t is random.
+
+Both read S = 1 - F as Pareto pieces between positive tail edges, not as the histogram's uniform density
+(:func:`_tail_integrals`).
+
 On the predicted mean only (:func:`mean_scores`):
 
 * ``tweedie_p<p>``: Tweedie deviance, a Bregman score and so strictly consistent for the mean (Gneiting 2011).
@@ -291,6 +305,100 @@ def fz0(y: np.ndarray, var: np.ndarray, es: np.ndarray, tau: float, c: float) ->
 def fz0_shift(y_train: np.ndarray) -> float:
     """Shift c for FZ0 from the training targets only."""
     return max(0.0, -float(np.min(y_train))) + 0.1 * float(np.std(y_train))
+
+
+def _tail_integrals(edges, probas, z: np.ndarray, m: int, j: int) -> tuple[np.ndarray, np.ndarray]:
+    """Per-row S(z) and ∫_z^∞ S(x)^m x^(-j) dx, (m, j) in {(1, 1), (1, 0), (2, 0)}; z of shape (K,) or (n, K).
+
+    Between two positive edges with positive survival at both, S is a Pareto piece, S ∝ x^(-g). The histogram's
+    uniform density there adds tail weight that the quantiles do not hold: on a GPD(0.5) the true law's Hill
+    functional rises from 0.51 to 0.58. Other pieces keep the linear S of the histogram.
+    """
+    if (m, j) not in ((1, 1), (1, 0), (2, 0)):
+        raise ValueError(f"unsupported (m, j) = {(m, j)}")
+    e, c = _grid(edges, probas)
+    n, rows = len(e), np.arange(len(e))[:, None]
+    z = np.broadcast_to(np.asarray(z, dtype=np.float64), (n, np.shape(z)[-1]))
+    d = 1.0 - c
+    a, b, da, db = e[:, :-1], e[:, 1:], d[:, :-1], d[:, 1:]
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        par = (a > 0) & (b > a) & (db > 0) & (da > db)
+        g = np.where(par, np.log(da / db) / np.log(b / a), 1.0)
+        beta = np.where(b > a, (db - da) / (b - a), 0.0)
+
+        def piece(r, lo, hi, s_lo, s_hi):
+            """∫_lo^hi S^m x^-j on pieces r (lo, hi inside the piece), given S at lo and hi."""
+            if (m, j) == (1, 1):
+                lin = (da[r] - beta[r] * a[r]) * np.log(hi / lo) + beta[r] * (hi - lo)
+            elif m == 1:
+                lin = (hi - lo) * (s_lo + s_hi) / 2
+            else:
+                lin = (hi - lo) * (s_lo ** 2 + s_lo * s_hi + s_hi ** 2) / 3
+            h = m * g[r] + j                                       # ∫ (x/a)^(-h) dx / a = ∫ u^-h du
+            u0, u1 = lo / a[r], hi / a[r]
+            pw = np.where(np.abs(h - 1) < 1e-9, np.log(u1 / u0), (u1 ** (1 - h) - u0 ** (1 - h)) / (1 - h))
+            pareto = da[r] ** m * a[r] ** (1 - j) * pw
+            return np.where(hi > lo, np.where(par[r], pareto, lin), 0.0)
+
+        full = piece((slice(None),), a, b, da, db)
+    above = np.concatenate([np.cumsum(full[:, ::-1], axis=1)[:, ::-1], np.zeros((n, 1))], axis=1)
+    k = np.stack([np.searchsorted(e[i], z[i], side="right") for i in range(n)])   # edges <= z
+    p_ = np.clip(k - 1, 0, a.shape[1] - 1)                                      # piece holding z
+    r = (rows, p_)
+    inside = (k >= 1) & (k <= a.shape[1])
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        Sz = np.where(par[r], da[r] * (z / a[r]) ** -g[r], da[r] + beta[r] * (z - a[r]))
+        part = np.where(inside & (b[r] > z), piece(r, z, b[r], Sz, db[r]), 0.0)
+        e0 = e[:, :1]
+        before = np.where(k == 0, np.log(e0 / z) if j == 1 else e0 - z, 0.0)   # S = 1 below the first edge
+    I = np.where(k > a.shape[1], 0.0, before + part + above[rows, np.clip(k, 0, a.shape[1])])
+    S = np.where(k == 0, 1.0, np.where(k > a.shape[1], 0.0, Sz))
+    return np.clip(S, 0.0, 1.0), I
+
+
+def survival_log_integral(edges, probas, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-row S(z) = 1 - F(z) and ∫_z^∞ S(x)/x dx on the positive grid z, shapes (n, len(z)); see _tail_integrals."""
+    if np.any(np.asarray(z) <= 0):
+        raise ValueError("z must be positive")
+    return _tail_integrals(edges, probas, z, 1, 1)
+
+
+def mixture_hill(z: np.ndarray, S_mean: np.ndarray, I_mean: np.ndarray, p: float) -> float:
+    """Hill functional E[log(Y/q) | Y > q] of a mixture at its (1 - p)-quantile q, from S and ∫ S/x on the grid z.
+
+    q is interpolated on the grid (log z linear in log S); a quantile outside the grid is clamped to its end.
+    """
+    pos = S_mean > 0
+    if not pos.any():
+        return 0.0
+    ls, lz = np.log(S_mean[pos])[::-1], np.log(z[pos])[::-1]            # S decreases in z: reverse to increase
+    lq = float(np.interp(np.log(p), ls, lz))
+    return float(np.interp(lq, np.log(z), I_mean)) / p
+
+
+def pareto_log_loss(gamma: float, hill: float) -> float:
+    """Mean of -log f_γ(r_i) over r_i = Y_(N-i+1) / Y_(N-k), i = 1..k, with f_γ the Pareto(γ) density on [1, ∞).
+
+    Equals log γ + (1/γ + 1) · hill, where hill is the Hill estimate (1/k) Σ log r_i; minimised at γ = hill.
+    """
+    gamma = max(gamma, 1e-3)
+    return float(np.log(gamma) + (1.0 / gamma + 1.0) * hill)
+
+
+def excess_crps(edges, probas, y: np.ndarray, t: float) -> np.ndarray:
+    """Per-row CRPS of the forecast's law of Y/t given Y > t at the outcome y/t, for rows with y > t.
+
+    CRPS(F^t, y/t) = (1/t) [∫_t^y (S(t) - S)^2 dz + ∫_y^∞ S^2 dz] / S(t)^2, with S read as in _tail_integrals.
+    A forecast without mass above t is a point mass at t, which costs (y - t)/t.
+    """
+    y = np.asarray(y, dtype=np.float64)
+    St, sl_t = (v[:, 0] for v in _tail_integrals(edges, probas, np.array([t]), 1, 0))
+    sl_y = _tail_integrals(edges, probas, y[:, None], 1, 0)[1][:, 0]
+    A_t = _tail_integrals(edges, probas, np.array([t]), 2, 0)[1][:, 0]
+    num = St ** 2 * (y - t) - 2 * St * (sl_t - sl_y) + A_t
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(St > 0, num / St ** 2, y - t) / t
+    return out
 
 
 CRTS_ALPHA = 1.01   # closest to the log score of the main track's orders; alpha = 2 is the Brier/CRPS end

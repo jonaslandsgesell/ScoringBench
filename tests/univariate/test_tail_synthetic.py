@@ -14,7 +14,8 @@ import pytest
 from scipy import stats
 
 from scoringbench.univariate.tail.metrics import fz0_shift, tail_calibration, tail_scores
-from scoringbench.univariate.tail.runner import reference_u, smooth_sigmas
+from scoringbench.univariate.tail.runner import (accumulate_order_statistics, order_statistic_columns,
+                                                 order_statistics, reference_u, smooth_sigmas)
 from scoringbench.univariate.wrappers import DistributionPrediction
 
 FAMILIES = {"lognormal": stats.lognorm(s=1.0), "gpd_0.5": stats.genpareto(c=0.5)}
@@ -95,6 +96,23 @@ def test_tail_calibration_separates_the_forecasts(case):
         assert ratio(case["wrong"][f"cry wolf {name}"], u)[0] < 0.5, name
 
 
+def test_order_statistic_scores_prefer_the_truth(case):
+    """Bladt & Øhlenschlæger scores on the normalized upper order statistics: the true law beats the too-light tail."""
+    y = case["y"]
+
+    def scores(d):
+        os_ = order_statistics(y)
+        for s in range(0, len(y), 2000):
+            nat = d.native
+            rows = slice(s, s + 2000)
+            e = nat.bin_edges[rows] if np.ndim(nat.bin_edges) == 2 else nat.bin_edges
+            accumulate_order_statistics(os_, e, nat.probas[rows], y[rows])
+        return order_statistic_columns(os_, len(y))
+    truth, light = scores(case["truth"]), scores(case["wrong"]["too light"])
+    for col in ("pareto_logs_right", "excess_crps_right"):
+        assert np.isfinite(truth[col]) and truth[col] < light[col], (col, truth[col], light[col])
+
+
 def test_cond_threshold_is_calibrated(case):
     """The cross-fitted u(x) is exceeded by about 5% of the test rows."""
     assert 0.035 < (case["y"] > case["u"]["right_cond"]).mean() < 0.065
@@ -162,6 +180,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
                 + [("fz0", "")]}
         cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity", "sl") for t in ("right_q99", "left_q01")}
         assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
+                             "pareto_logs_right", "excess_crps_right",
                              "one_minus_cpa"} <= set(d.columns), m
         assert {c for c in d.columns if c.startswith(("twcrps", "twcrts", "fz0", "tailcal"))} == tail | cal, m
         v = d[sorted(cal)].to_numpy()
