@@ -2,16 +2,13 @@
 
 from pathlib import Path
 
-# OpenML regression datasets with heavy upper tails and enough rows for a large fixed test set.
+# OpenML regression datasets with heavy upper tails and enough rows for a large fixed test set. Every dataset must
+# pass .claude/skills/add-tail-dataset/scripts/check_tail_index.py: xi > 0 in the top 1% of its target.
 # drop: columns that leak the target (repeat measurements, sums that contain it) or are free-text ids.
 DATASETS = [
     {"name": "allstate_claims_severity", "id": 42571, "drop": []},
-    {"name": "sgemm_gpu_kernel_runtime", "id": 43144, "drop": ["Run2", "Run3", "Run4"]},
-    {"name": "rossmann_store_sales", "id": 45647, "drop": []},
     {"name": "buzz_in_social_media_twitter", "id": 4549, "drop": []},
     {"name": "nyc_taxi_green_tip", "id": 42729, "drop": ["total_amount"]},
-    {"name": "medical_charges", "id": 42720,
-     "drop": ["Average_Medicare_Payments", "Provider_Name", "Provider_Street_Address"]},
     {"name": "ukair_pm10", "id": 42207, "drop": ["datetime"]},
     {"name": "airlines_departure_delay", "id": 42721, "drop": []},   # signed target: early departures
 ]
@@ -30,9 +27,13 @@ CONTEXT_SIZE: int = 1_000   # training rows per draw
 N_DRAWS: int = 10           # context draws per dataset; stored as ``fold``
 N_TEST: int = 50_000        # fixed test rows, disjoint from every context
 SCORE_CHUNK: int = 2_000    # test rows scored at once, to bound memory; prediction is one call per model
-MIN_EXCEEDANCES: int = 20   # a threshold score of a draw is NaN when fewer test rows lie above the threshold
-SCORED_THRESHOLDS = ("q99", "cond")     # twCRPS thresholds
-CALIBRATION_THRESHOLDS = ("q99",)       # tailcal_occ_<u>, tailcal_ks_<u>
+MIN_EXCEEDANCES: int = 20   # a threshold score of a draw is NaN when fewer test rows lie beyond the threshold
+# Thresholds are named <side>_<u>: right scores the tail above u, left the tail below u.
+SCORED_THRESHOLDS = ("right_q99", "right_cond", "left_q01", "left_cond")   # twcrps_<side>_<u>
+SMOOTH_THRESHOLDS = ("right_q99", "left_q01")                               # twcrps_<side>_<u>_smooth
+CALIBRATION_THRESHOLDS = ("right_q99", "left_q01")                          # tailcal_occurrence_<side>_<u>, tailcal_severity_<side>_<u>
+FZ0_THRESHOLDS = {"right": "right_q99", "left": "left_q01"}   # fz0_<side> is NaN when this one is
+ATOM_MIN_SHARE: float = 0.05   # a training value is an atom when at least this share of training targets equals it
 
 # A short line-up of MODELS keys, so a full run stays affordable: two TabPFN versions, another
 # in-context learner, and two tree/boosting baselines with a quantile and a parametric (Gaussian) tail.

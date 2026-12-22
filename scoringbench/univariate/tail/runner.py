@@ -3,8 +3,8 @@
 Per dataset, a seeded permutation fixes ``n_test`` test rows; the other rows are the pool.
 Each draw takes ``context_size`` pool rows as training data (stored as ``fold`` = draw index),
 fits every model through :func:`cv.run_fold` and scores all test rows with :mod:`.metrics`.
-Thresholds come from the training rows only: their q0.99 and u(x), the q0.95 of a
-gradient-boosting model fitted to them.
+Thresholds come from the training rows only. Right tail: their q0.99 and u(x), a q0.95 gradient-boosting
+fit; left tail: their q0.01 and a q0.05 fit.
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import KFold
 
 from . import config as tcfg
-from .metrics import calibration_errors, fz0_shift, mean_scores, tail_calibration, tail_scores
+from .metrics import (calibration_errors, fz0_shift, mean_scores, orient, relative_error, stop_loss, tail_calibration,
+                      tail_scores)
 from ..cv import run_fold
 from ..datasets import load_dataset
 from ..discreteness import target_discreteness
@@ -35,10 +36,10 @@ def load_tail_dataset(ds: dict) -> tuple[pd.DataFrame, pd.Series]:
     return X[ok].reset_index(drop=True), y[ok].reset_index(drop=True)
 
 
-def reference_u(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame) -> np.ndarray:
-    """u(x): a q0.95 gradient-boosting fit on the training rows, shared by all models.
+def reference_u(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame, q: float) -> np.ndarray:
+    """u(x): a q-quantile gradient-boosting fit on the training rows, shared by all models.
 
-    The fit alone is exceeded by 12-14% of test rows, so it is shifted by the 0.95-quantile of its
+    The q = 0.95 fit alone is exceeded by 12-14% of test rows, so it is shifted by the q-quantile of its
     5-fold out-of-fold residuals on the training rows (conformalized quantile regression).
     """
     def codes(X):
@@ -48,32 +49,58 @@ def reference_u(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame) ->
     X_ctx, X_test = X_ctx[keep], X_test[keep]
 
     def fit(X, y):
-        return HistGradientBoostingRegressor(loss="quantile", quantile=0.95, max_iter=200, learning_rate=0.05,
+        return HistGradientBoostingRegressor(loss="quantile", quantile=q, max_iter=200, learning_rate=0.05,
                                              random_state=0).fit(X, y)
     oof = np.empty(len(y_ctx))
     for tr, va in KFold(5, shuffle=True, random_state=0).split(X_ctx):
         oof[va] = fit(X_ctx.iloc[tr], y_ctx[tr]).predict(X_ctx.iloc[va])
-    shift = np.quantile(y_ctx - oof, 0.95)
+    shift = np.quantile(y_ctx - oof, q)
     return fit(X_ctx, y_ctx).predict(X_test) + shift
 
 
 def tail_calibration_columns(cal: dict) -> dict[str, float]:
-    """tailcal_occ_<u> and tailcal_ks_<u> of one draw; NaN when fewer than MIN_EXCEEDANCES test rows lie above u."""
+    """tailcal_occurrence_<side>_<u>, tailcal_severity_<side>_<u> and tailcal_sl_<side>_<u> (observed vs predicted total
+    excess beyond u) of one draw; NaN when fewer than MIN_EXCEEDANCES test rows
+    lie beyond u."""
     out = {}
     for name, c in cal.items():
         occ, ks = calibration_errors(c["n_exc"], c["expected"], c["pit"])
         few = c["n_exc"] < tcfg.MIN_EXCEEDANCES
-        out[f"tailcal_occ_{name}"] = float("nan") if few else occ
-        out[f"tailcal_ks_{name}"] = float("nan") if few else ks
+        out[f"tailcal_occurrence_{name}"] = float("nan") if few else occ
+        out[f"tailcal_severity_{name}"] = float("nan") if few else ks
+        out[f"tailcal_sl_{name}"] = float("nan") if few else relative_error(c["excess"], c["expected_excess"])
     return out
 
 
-def smooth_sigma(y_ctx: np.ndarray) -> float:
-    """Scale of the smooth weight: q0.99 - q0.95 of the training targets, a tail width in units of y."""
-    q95, q99 = np.quantile(y_ctx, [0.95, 0.99])
-    if not q99 > q95:
-        raise ValueError(f"q0.99 = q0.95 = {q99} in the training targets: no scale for the smooth weight")
-    return float(q99 - q95)
+def draw_thresholds(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame) -> dict[str, np.ndarray]:
+    n = len(X_test)
+    return {"right_q99": np.full(n, np.quantile(y_ctx, 0.99)), "right_cond": reference_u(X_ctx, y_ctx, X_test, 0.95),
+            "left_q01": np.full(n, np.quantile(y_ctx, 0.01)), "left_cond": reference_u(X_ctx, y_ctx, X_test, 0.05)}
+
+
+def beyond(y: np.ndarray, u: np.ndarray, name: str) -> np.ndarray:
+    """Rows in the tail that threshold ``name`` = "<side>_<u>" cuts off."""
+    return y > u if name.startswith("right") else y < u
+
+
+def smooth_sigmas(y_ctx: np.ndarray) -> dict[str, float]:
+    """Scale of each smooth weight, a tail width in units of y: q0.99 - q0.95 on the right, q0.05 - q0.01 on
+    the left. 0 when the quantiles tie, for example on an atom; the smooth score is then NaN."""
+    q01, q05, q95, q99 = np.quantile(y_ctx, [0.01, 0.05, 0.95, 0.99])
+    return {"right_q99": float(q99 - q95), "left_q01": float(q05 - q01)}
+
+
+def atom_intervals(y_ctx: np.ndarray) -> list[tuple[float, float]]:
+    """[a - d, a + d] for every training value a that at least ATOM_MIN_SHARE of the training targets equal;
+    d is half the gap from a to the nearest other training value."""
+    vals, counts = np.unique(y_ctx, return_counts=True)
+    out = []
+    for i in np.flatnonzero(counts >= tcfg.ATOM_MIN_SHARE * len(y_ctx)):
+        gaps = np.diff(vals)[max(i - 1, 0):i + 1]
+        if len(gaps):
+            d = 0.5 * gaps.min()
+            out.append((float(vals[i] - d), float(vals[i] + d)))
+    return out
 
 
 def _done_draws(output_dir: Path, model: str, ds_name: str) -> set[int]:
@@ -99,31 +126,38 @@ def _rows(dist: DistributionPrediction, rows: slice) -> DistributionPrediction:
     return out
 
 
-def _evaluator(thresholds: dict[str, np.ndarray], c: float, sigma: float, mu_floor: float, n_exc: dict[str, int],
-               chunk: int) -> Callable:
-    """twCRPS at the SCORED_THRESHOLDS; mean scores; tail calibration errors at the CALIBRATION_THRESHOLDS."""
+def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigmas: dict[str, float],
+               atoms: list[tuple[float, float]], mu_floor: float, n_exc: dict[str, int], chunk: int) -> Callable:
+    """Tail scores of both sides; mean scores; tail calibration errors at the CALIBRATION_THRESHOLDS."""
     def evaluate(model, X_test, y_test):
         t0 = time.perf_counter()
         dist = model.predict_distribution(X_test)
         predict_time = time.perf_counter() - t0
         parts = []
-        cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": []} for k in tcfg.CALIBRATION_THRESHOLDS}
+        cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": [], "excess": 0.0, "expected_excess": 0.0}
+               for k in tcfg.CALIBRATION_THRESHOLDS}
         for s in range(0, len(y_test), chunk):
             rows = slice(s, s + chunk)
             d = _rows(dist, rows)
             parts.append(tail_scores(d, y_test[rows], {k: thresholds[k][rows] for k in tcfg.SCORED_THRESHOLDS},
-                                     c, sigma))
+                                     shifts, sigmas, atoms))
             nat = d.native
             for k in tcfg.CALIBRATION_THRESHOLDS:
-                sf, pit = tail_calibration(nat.bin_edges, nat.probas, y_test[rows], thresholds[k][rows])
+                e, p, yy, uu = orient(nat.bin_edges, nat.probas, y_test[rows], thresholds[k][rows], k.split("_")[0])
+                sf, pit = tail_calibration(e, p, yy, uu)
                 cal[k]["expected"] += float(sf.sum())
+                cal[k]["excess"] += float(np.maximum(yy - uu, 0.0).sum())
+                cal[k]["expected_excess"] += float(stop_loss(e, p, uu).sum())
                 cal[k]["pit"] += pit[~np.isnan(pit)].tolist()
         metrics = {k: float(np.mean(np.concatenate([p[k] for p in parts]))) for k in parts[0]}
         for name in tcfg.SCORED_THRESHOLDS:
-            if n_exc[name] < tcfg.MIN_EXCEEDANCES:   # too few test rows above u to tell models apart
+            if n_exc[name] < tcfg.MIN_EXCEEDANCES:   # too few test rows beyond u to tell models apart
                 for k in metrics:
-                    if k.startswith(f"twcrps_{name}"):
+                    if k.startswith((f"twcrps_{name}", f"twcrts_{name}", f"sl_{name}")):
                         metrics[k] = float("nan")
+        for side, name in tcfg.FZ0_THRESHOLDS.items():
+            if n_exc[name] < tcfg.MIN_EXCEEDANCES:
+                metrics[f"fz0_{side}"] = float("nan")
         metrics.update(mean_scores(y_test, np.asarray(dist.mean, dtype=float), mu_floor))
         metrics.update(tail_calibration_columns(cal))
         return metrics, predict_time
@@ -165,15 +199,15 @@ def run_tail_benchmark(
                 continue
             ctx = np.random.default_rng([seed, context_size, r]).choice(pool, context_size, replace=False)
             X_ctx, y_ctx = X.iloc[ctx].reset_index(drop=True), y_np[ctx]
-            thresholds = {"q99": np.full(n_test, np.quantile(y_ctx, 0.99)),
-                          "cond": reference_u(X_ctx, y_ctx, X_te)}
-            n_exc = {k: int((y_te > u).sum()) for k, u in thresholds.items()}
+            thresholds = draw_thresholds(X_ctx, y_ctx, X_te)
+            n_exc = {k: int(beyond(y_te, u, k).sum()) for k, u in thresholds.items()}
+            atoms = atom_intervals(y_ctx)
             print(f"\n  draw {r + 1}/{n_draws}  [{context_size} train / {n_test} test]  "
-                  f"test rows above u: {n_exc}", flush=True)
+                  f"test rows beyond u: {n_exc}  atom intervals: {atoms}", flush=True)
             fold = run_fold(X_ctx, X_te, pd.Series(y_ctx), pd.Series(y_te), todo, seed,
                             score_density=score_density,
-                            evaluate=_evaluator(thresholds, fz0_shift(y_ctx), smooth_sigma(y_ctx),
-                                                1e-3 * float(np.mean(np.abs(y_ctx))), n_exc,
-                                                tcfg.SCORE_CHUNK))
+                            evaluate=_evaluator(thresholds, {"right": fz0_shift(y_ctx), "left": fz0_shift(-y_ctx)},
+                                                smooth_sigmas(y_ctx), atoms, 1e-3 * float(np.mean(np.abs(y_ctx))),
+                                                n_exc, tcfg.SCORE_CHUNK))
             save_fold_parquet(fold, output_dir, name, r)
     print(f"\n{sep}\nTail track complete. Results in: {output_dir}\n{sep}")

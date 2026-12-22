@@ -6,8 +6,20 @@ scoring only the exceedances is improper (the forecaster's dilemma, Lerch et al.
 * ``twcrps``: threshold-weighted CRPS with weight 1{z > u} (Gneiting & Ranjan 2011),
   ``∫_u^∞ (F(z) - 1{y <= z})^2 dz``. Read off the NATIVE view, like ``crps``: it only needs the CDF.
 * ``twcrps_smooth``: the same with the smooth weight Φ((z - u)/σ) (Lerch et al. 2017, §2.4), exact.
+* ``twcrts``: threshold-weighted CRTS, ``∫_u^∞ s_α(F(z), 1{y <= z}) dz`` with the main track's Tsallis integrand
+  s_α. In the tail it charges a missing tail probability about linearly (KL-like), twcrps only quadratically.
+* ``sl``: squared error of the excess (y - u)_+ against the forecast's stop-loss premium E_F[(Y - u)_+]
+  (the expected loss of a layer above u). A mean of a transformed target, so strictly consistent for that premium
+  (Gneiting 2011). It scores the tail MEAN; twcrps and twcrts score the tail shape, and Tweedie the overall mean.
 * ``fz0``: FZ0 score of (VaR, ES) at level tau (Fissler & Ziegel 2016; Patton, Ziegel & Chen 2019),
   on y + c, where the shift c > 0 comes from the training targets so that ES + c > 0.
+
+These functions score the right tail. A left-tail score is the same function on the reflected forecast,
+Y -> -Y (:func:`orient`); its column name says ``left``.
+
+* ``brier_atom``, ``log_atom``: multiclass Brier and log score of the outcome "y in atom interval k" or "y
+  elsewhere", where the intervals lie around the point masses of the training targets. Proper for the vector of
+  probabilities the forecast puts on the intervals.
 
 On the predicted mean only (:func:`mean_scores`):
 
@@ -84,6 +96,29 @@ def _int_1mF2_above(e: np.ndarray, c: np.ndarray, x: np.ndarray) -> np.ndarray:
     return np.where(k >= e.shape[1], 0.0, part)
 
 
+def stop_loss(edges, probas, u: np.ndarray) -> np.ndarray:
+    """Per-row stop-loss premium E_F[(Y - u)_+] = ∫_u^∞ (1 - F(z)) dz, exact for the piecewise-linear CDF."""
+    e, c = _grid(edges, probas)
+    u = np.asarray(u, dtype=np.float64)
+    rows = np.arange(len(u))
+    d = 1.0 - c
+    full = np.diff(e, axis=1) * (d[:, :-1] + d[:, 1:]) / 2
+    tail = np.concatenate([np.cumsum(full[:, ::-1], axis=1)[:, ::-1], np.zeros((len(u), 1))], axis=1)
+    k, F = _cdf(e, c, u)
+    j = np.clip(k, 0, e.shape[1] - 1)   # first edge > u
+    part = tail[rows, j] + (e[rows, j] - u) * ((1.0 - F) + d[rows, j]) / 2
+    return np.where(k >= e.shape[1], 0.0, part)
+
+
+def orient(edges, probas, y: np.ndarray, u, side: str):
+    """(edges, probas, y, u) as the right-tail functions need them: unchanged for "right", reflected for "left"."""
+    if side == "right":
+        return edges, probas, y, u
+    if side != "left":
+        raise ValueError(side)
+    return -np.flip(np.asarray(edges, dtype=np.float64), -1), np.flip(np.asarray(probas), -1), -y, -np.asarray(u)
+
+
 def twcrps(edges, probas, y: np.ndarray, u: np.ndarray) -> np.ndarray:
     """Per-row ∫_u^∞ (F(z) - 1{y <= z})^2 dz; u = -inf gives the CRPS."""
     e, c = _grid(edges, probas)
@@ -92,6 +127,45 @@ def twcrps(edges, probas, y: np.ndarray, u: np.ndarray) -> np.ndarray:
     m = np.maximum(u, y)
     below_u = np.where(np.isfinite(u), _int_F2_below(e, c, np.where(np.isfinite(u), u, 0.0)), 0.0)
     return _int_F2_below(e, c, m) - below_u + _int_1mF2_above(e, c, m)
+
+
+def _power_integral(c0: np.ndarray, c1: np.ndarray, length: np.ndarray, beta: float) -> np.ndarray:
+    """∫ G(z)^beta dz over a piece of length ``length`` on which G runs linearly from c0 to c1, G in [0, 1]."""
+    d = c1 - c0
+    near = np.abs(d) < 1e-9
+    with np.errstate(invalid="ignore", divide="ignore"):
+        exact = (c1 ** (beta + 1) - c0 ** (beta + 1)) / ((beta + 1) * np.where(near, 1.0, d))
+    return length * np.where(near, (0.5 * (c0 + c1)) ** beta, exact)
+
+
+def twcrts(edges, probas, y: np.ndarray, u: np.ndarray, alpha: float) -> np.ndarray:
+    """Per-row ∫_u^∞ s_α(F(z), 1{y <= z}) dz, exact on the piecewise-linear CDF; u = -inf gives the CRTS.
+
+    s_α(p, q) = [p^α + (1-p)^α]/α - [q p^(α-1) + (1-q)(1-p)^(α-1)]/(α-1) - [1/α - 1/(α-1)], the integrand of
+    the main track's ``compute_crts``. Outside the grid F is 0 or 1 and s_α is 0 or 1/(α-1).
+    """
+    e, c = _grid(edges, probas)
+    y = np.asarray(y, dtype=np.float64)
+    u = np.broadcast_to(np.asarray(u, dtype=np.float64), y.shape)
+    a, b, c0, c1 = e[:, :-1], e[:, 1:], c[:, :-1], c[:, 1:]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        slope = np.where(b > a, (c1 - c0) / (b - a), 0.0)
+    yy, uu = y[:, None], u[:, None]
+    k = 1 / alpha - 1 / (alpha - 1)
+    total = np.zeros(len(y))
+    for q, start, end in ((0, a, np.minimum(b, yy)), (1, np.maximum(a, yy), b)):
+        lo = np.maximum(start, uu)
+        length = np.maximum(end - lo, 0.0)
+        hi = lo + length
+        f0 = np.clip(c0 + slope * (lo - a), 0, 1)
+        f1 = np.clip(c0 + slope * (hi - a), 0, 1)
+        both = (_power_integral(f0, f1, length, alpha) + _power_integral(1 - f0, 1 - f1, length, alpha)) / alpha
+        cross = (_power_integral(f0, f1, length, alpha - 1) if q
+                 else _power_integral(1 - f0, 1 - f1, length, alpha - 1))
+        total += (both - cross / (alpha - 1) - k * length).sum(axis=1)
+    out_below = np.maximum(e[:, 0] - np.maximum(y, u), 0.0)    # F = 0 and y <= z: s_α = 1/(α-1)
+    out_above = np.maximum(y - np.maximum(e[:, -1], u), 0.0)   # F = 1 and y > z: s_α = 1/(α-1)
+    return total + (out_below + out_above) / (alpha - 1)
 
 
 def _phi(t: np.ndarray) -> np.ndarray:
@@ -175,13 +249,19 @@ def tail_calibration(edges, probas, y: np.ndarray, u: np.ndarray) -> tuple[np.nd
     return sf, np.where(y > u, np.clip(pit, 0.0, 1.0), np.nan)
 
 
+def relative_error(observed: float, expected: float) -> float:
+    """|O - E| / (O + E) = tanh(|log(O / E)| / 2); 0 when both are 0."""
+    return abs(observed - expected) / (observed + expected) if observed + expected > 0 else 0.0
+
+
 def calibration_errors(n_exc: int, expected: float, pit) -> tuple[float, float]:
-    """Occurrence error |O - E| / (O + E) = tanh(|log(O / E)| / 2), and the KS distance of the excess PITs.
+    """Occurrence error |O - E| / (O + E) = tanh(|log(O / E)| / 2), and severity error: the KS distance of the
+    excess PITs from uniform (Allen et al. 2025, Sec. 4.1).
 
     O is the number of test rows above u, E the predicted number. Both errors are 0 when calibrated; the
     occurrence error is 1 for a forecast with no mass above u.
     """
-    occ = abs(n_exc - expected) / (n_exc + expected) if n_exc + expected > 0 else 0.0
+    occ = relative_error(n_exc, expected)
     ks = float(stats.kstest(np.asarray(pit, dtype=float), "uniform").statistic) if len(pit) else float("nan")
     return float(occ), ks
 
@@ -233,16 +313,53 @@ def main_track_crts(nat, y: np.ndarray) -> dict[str, np.ndarray]:
     return {k: np.full(len(y), v) for k, v in scores.items()}
 
 
+def atom_scores(edges, probas, y: np.ndarray, intervals: list[tuple[float, float]]) -> dict[str, np.ndarray]:
+    """brier_atom and log_atom over the classes "y in [lo_k, hi_k]" for each atom interval and "y elsewhere";
+    NaN when there are no intervals.
+
+    The forecast probability of an interval is F(hi) - F(lo), its mass atoms included. The probability of the
+    observed class is clipped to at least 1e-6 for the log score, so a forecast without mass there costs log(1e6),
+    not infinity.
+    """
+    y = np.asarray(y, dtype=np.float64)
+    if not intervals:
+        return {"brier_atom": np.full(len(y), np.nan), "log_atom": np.full(len(y), np.nan)}
+    e, c = _grid(edges, probas)
+    P, hit = [], []
+    for lo, hi in intervals:
+        P.append(_cdf(e, c, np.full(len(y), hi))[1] - _cdf(e, c, np.full(len(y), lo))[1])
+        hit.append((y >= lo) & (y <= hi))
+    P, hit = np.stack(P, axis=1), np.stack(hit, axis=1).astype(float)
+    P = np.concatenate([P, 1 - P.sum(axis=1, keepdims=True)], axis=1)
+    hit = np.concatenate([hit, 1 - hit.sum(axis=1, keepdims=True)], axis=1)
+    return {"brier_atom": ((P - hit) ** 2).sum(axis=1),
+            "log_atom": -np.log(np.maximum((P * hit).sum(axis=1), 1e-6))}
+
+
 def tail_scores(dist: DistributionPrediction, y: np.ndarray, thresholds: dict[str, np.ndarray],
-                c: float, sigma: float) -> dict[str, np.ndarray]:
-    """Per-row scores: twcrps_<u> for every threshold, twcrps_q99_smooth, fz0, crts_alpha_1.01, and crps."""
+                shifts: dict[str, float], sigmas: dict[str, float],
+                atoms: list[tuple[float, float]]) -> dict[str, np.ndarray]:
+    """Per-row scores: crps, crts_alpha_1.01, the atom scores, and for each tail side:
+    twcrps_<side>_<u>, twcrts_<side>_<u> (α = CRTS_ALPHA) and sl_<side>_<u> for every threshold named "<side>_<u>",
+    twcrps_<side>_<u>_smooth for every entry of
+    ``sigmas`` (NaN when its σ is not positive), and fz0_<side> for every side in ``shifts``.
+    """
     nat = dist.native
-    out = {f"twcrps_{name}": twcrps(nat.bin_edges, nat.probas, y, u) for name, u in thresholds.items()}
+    out = {"crps": twcrps(nat.bin_edges, nat.probas, y, -np.inf)}
     out.update(main_track_crts(nat, y))
-    out["twcrps_q99_smooth"] = twcrps_smooth(nat.bin_edges, nat.probas, y, thresholds["q99"], sigma)
-    out["crps"] = twcrps(nat.bin_edges, nat.probas, y, -np.inf)
-    var, es = var_es(nat.bin_edges, nat.probas, FZ0_TAU)
-    out["fz0"] = fz0(y, var, es, FZ0_TAU, c)
+    out.update(atom_scores(nat.bin_edges, nat.probas, y, atoms))
+    for name, u in thresholds.items():
+        args = orient(nat.bin_edges, nat.probas, y, u, name.split("_")[0])
+        out[f"twcrps_{name}"] = twcrps(*args)
+        out[f"twcrts_{name}"] = twcrts(*args, CRTS_ALPHA)
+        out[f"sl_{name}"] = (np.maximum(args[2] - args[3], 0.0) - stop_loss(args[0], args[1], args[3])) ** 2
+    for name, sigma in sigmas.items():
+        args = orient(nat.bin_edges, nat.probas, y, thresholds[name], name.split("_")[0])
+        out[f"twcrps_{name}_smooth"] = twcrps_smooth(*args, sigma) if sigma > 0 else np.full(len(y), np.nan)
+    for side, c in shifts.items():
+        e, p, yy, _ = orient(nat.bin_edges, nat.probas, y, 0.0, side)
+        var, es = var_es(e, p, FZ0_TAU)
+        out[f"fz0_{side}"] = fz0(yy, var, es, FZ0_TAU, c)
     return out
 
 

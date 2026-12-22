@@ -5,8 +5,10 @@ import pytest
 from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
-from scoringbench.univariate.tail.metrics import (calibration_errors, cpa, gini, mean_scores, tail_calibration,
-                                                  tail_scores, tweedie_deviance, twcrps, twcrps_smooth, var_es)
+from scoringbench.univariate.tail.metrics import (atom_scores, calibration_errors, cpa, gini, mean_scores, orient,
+                                                  main_track_crts, tail_calibration, tail_scores, tweedie_deviance,
+                                                  twcrps, twcrps_smooth, twcrts, var_es)
+from scoringbench.univariate.tail.runner import atom_intervals, smooth_sigmas
 from scoringbench.univariate.wrappers import DistributionPrediction
 
 
@@ -45,6 +47,121 @@ def test_twcrps_matches_quadrature(u_kind):
         pts = sorted({*edges[i], y[i], u[i]})
         want = integrate.quad(lambda z: (F(z) - (y[i] <= z)) ** 2, u[i], hi, points=pts, limit=500)[0]
         assert got[i] == pytest.approx(want, abs=1e-7)
+
+
+@pytest.mark.parametrize("u_kind", ["inside", "below", "above"])
+def test_left_twcrps_matches_quadrature(u_kind):
+    """The reflected forecast gives the left-tail score: the integral of (F(z) - 1{y <= z})^2 below u."""
+    rng = np.random.default_rng(5)
+    edges, probas = _hist(rng)
+    y = rng.normal(size=len(edges)) * 4
+    u = {"inside": np.zeros(len(edges)), "below": edges[:, 0] - 0.5, "above": edges[:, -1] + 1.0}[u_kind]
+    got = twcrps(*orient(edges, probas, y, u, "left"))
+    for i in range(len(edges)):
+        F = _cdf_fn(edges[i], probas[i])
+        lo = min(edges[i, 0], y[i], u[i]) - 1.0
+        pts = sorted({*edges[i], y[i], u[i]})
+        want = integrate.quad(lambda z: (F(z) - (y[i] <= z)) ** 2, lo, u[i], points=pts, limit=500)[0]
+        assert got[i] == pytest.approx(want, abs=1e-7)
+
+
+@pytest.mark.parametrize("u_kind", ["inside", "below", "above"])
+def test_twcrts_matches_quadrature(u_kind):
+    rng = np.random.default_rng(6)
+    edges, probas = _hist(rng)
+    y = rng.normal(size=len(edges)) * 4
+    u = {"inside": np.zeros(len(edges)), "below": edges[:, 0] - 1.0, "above": edges[:, -1] + 0.5}[u_kind]
+    a = 1.01
+
+    def s(p, q):
+        return (p ** a + (1 - p) ** a) / a - (q * p ** (a - 1) + (1 - q) * (1 - p) ** (a - 1)) / (a - 1) \
+            - (1 / a - 1 / (a - 1))
+    got = twcrts(edges, probas, y, u, a)
+    for i in range(len(edges)):
+        F = _cdf_fn(edges[i], probas[i])
+        hi = max(edges[i, -1], y[i], u[i]) + 1.0
+        pts = sorted({*edges[i], y[i], u[i]})
+        want = integrate.quad(lambda z: s(F(z), float(y[i] <= z)), u[i], hi, points=pts, limit=500)[0]
+        assert got[i] == pytest.approx(want, abs=1e-7)
+
+
+def test_twcrts_special_cases():
+    """α = 2 is the twCRPS; u = -inf is the main track's crts_alpha_1.01."""
+    rng = np.random.default_rng(7)
+    edges, probas = _hist(rng)
+    y, u = rng.normal(size=len(edges)) * 4, np.zeros(len(edges))
+    np.testing.assert_allclose(twcrts(edges, probas, y, u, 2.0), twcrps(edges, probas, y, u), atol=1e-12)
+    q = np.sort(rng.normal(size=(40, 19)) * 2 + 5, axis=1)
+    nat = DistributionPrediction.from_multi_quantile(q, np.linspace(0.05, 0.95, 19), train_range=(0.0, 10.0)).native
+    yy = rng.normal(size=40) * 3 + 5
+    assert twcrts(nat.bin_edges, nat.probas, yy, -np.inf, 1.01).mean() == pytest.approx(
+        main_track_crts(nat, yy)["crts_alpha_1.01"][0], rel=1e-10)
+
+
+def _zi_forecast(shrink):
+    """Atom at 0 with mass 0.9, then lognormal(0, 1.5) claims as quantile bins; above the claim level 0.9
+    (the overall q99) the quantiles are pulled toward q90 by ``shrink`` (1 = the true forecast)."""
+    lev = np.r_[np.linspace(0, 0.99, 100), 1 - np.logspace(-2.3, -6, 40)]
+    q = np.exp(1.5 * stats.norm.ppf(np.clip(lev, 1e-12, None)))
+    q[0] = 0.0
+    q90 = np.exp(1.5 * stats.norm.ppf(0.9))
+    q = np.where(lev > 0.9, q90 + shrink * (q - q90), q)
+    edges = np.r_[0.0, q][None, :]
+    probas = np.r_[0.9, 0.1 * np.diff(lev)][None, :]
+    return edges, probas / probas.sum()
+
+
+@pytest.mark.parametrize("score", ["twcrps", "twcrts"])
+def test_zero_inflated_truth_wins_above_q99(score):
+    """Expected score under the truth, by stratified quantiles of the true forecast: a forecast with a too-light
+    claim tail scores worse above the q99, and the whole gap lies there, where the two CDFs differ."""
+    t_edges, t_probas = _zi_forecast(1.0)
+    w_edges, w_probas = _zi_forecast(0.5)
+    c = np.r_[0.0, np.cumsum(t_probas[0])]
+    y = np.interp((np.arange(200_000) + 0.5) / 200_000, c, t_edges[0])
+    assert (y == 0).mean() == pytest.approx(0.9, abs=1e-4)
+    q99 = np.exp(1.5 * stats.norm.ppf(0.9))
+
+    def expected(edges, probas, u):
+        e, p = np.repeat(edges, len(y), 0), np.repeat(probas, len(y), 0)
+        if score == "twcrps":
+            return twcrps(e, p, y, np.full(len(y), u)).mean()
+        return twcrts(e, p, y, np.full(len(y), u), 1.01).mean()
+    assert expected(w_edges, w_probas, q99) > expected(t_edges, t_probas, q99)
+    full_gap = expected(w_edges, w_probas, -np.inf) - expected(t_edges, t_probas, -np.inf)
+    tail_gap = expected(w_edges, w_probas, q99) - expected(t_edges, t_probas, q99)
+    assert full_gap == pytest.approx(tail_gap, rel=1e-6)
+
+
+def test_left_var_es_uniform():
+    """On the reflected forecast, VaR and ES at 0.99 are minus the 0.01-quantile and minus the mean below it."""
+    e, p, _, _ = orient(np.array([[0.0, 10.0]]), np.array([[1.0]]), np.zeros(1), 0.0, "left")
+    var, es = var_es(e, p, 0.99)
+    assert var[0] == pytest.approx(-0.1)
+    assert es[0] == pytest.approx(-0.05)
+
+
+def test_atom_scores():
+    """Classes: y in [-0.5, 0.5], y in [0.5, 1.5], elsewhere. The forecast has an atom of 0.4 at 1 and spreads the
+    rest uniformly on [0, 2]: P = (0.15, 0.15 + 0.4 + 0.15, 0.15)."""
+    edges = np.array([0.0, 1.0, 1.0, 2.0])
+    probas = np.tile([0.3, 0.4, 0.3], (3, 1))
+    y = np.array([0.2, 1.0, 1.8])
+    got = atom_scores(edges, probas, y, [(-0.5, 0.5), (0.5, 1.5)])
+    P = np.array([0.15, 0.7, 0.15])
+    want = [((P - np.eye(3)[k]) ** 2).sum() for k in range(3)]
+    np.testing.assert_allclose(got["brier_atom"], want)
+    np.testing.assert_allclose(got["log_atom"], -np.log(P))
+    assert np.isnan(atom_scores(edges, probas, y, [])["log_atom"]).all()
+
+
+def test_atom_intervals_and_smooth_sigmas():
+    zi = np.r_[np.zeros(90), np.arange(1.0, 11.0)]
+    assert atom_intervals(zi) == [(-0.5, 0.5)]
+    assert atom_intervals(np.arange(100.0)) == []
+    inner = np.r_[np.full(10, 5.0), np.linspace(0, 4.6, 45), np.linspace(5.2, 9, 45)]
+    assert atom_intervals(inner) == [pytest.approx((4.9, 5.1))]   # half the gap to 5.2, the nearer neighbour
+    assert smooth_sigmas(zi)["left_q01"] == 0           # the left smooth score is NaN on an atom
 
 
 @pytest.mark.parametrize("sigma", [0.3, 2.0])
@@ -117,7 +234,7 @@ def test_crps_agrees_with_main_track():
     main = compute_scoring_rules(dist, y)
     nat = dist.native
     assert twcrps(nat.bin_edges, nat.probas, y, -np.inf).mean() == pytest.approx(main["crps"], rel=1e-9)
-    tail = tail_scores(dist, y, {"q99": np.full(40, 8.0), "cond": np.full(40, 8.0)}, 1.0, 1.0)
+    tail = tail_scores(dist, y, {"right_q99": np.full(40, 8.0)}, {"right": 1.0}, {"right_q99": 1.0}, [])
     assert [k for k in tail if k.startswith("crts_")] == ["crts_alpha_1.01"]
     assert tail["crts_alpha_1.01"].mean() == pytest.approx(main["crts_alpha_1.01"], rel=1e-9)
 
@@ -154,10 +271,12 @@ def test_scoring_row_slices_equals_scoring_all_rows(head):
         dist = DistributionPrediction.from_histogram(edges, rng.dirichlet(np.ones(30), size=n),
                                                      train_range=(-4.0, 4.0), is_grid_native=True)
     y = rng.standard_t(3, size=n) * 2
-    thr = {"q99": np.full(n, 1.5), "cond": rng.normal(size=n)}
-    whole = tail_scores(dist, y, thr, 1.0, 0.7)
+    thr = {"right_q99": np.full(n, 1.5), "right_cond": rng.normal(size=n),
+           "left_q01": np.full(n, -1.5), "left_cond": rng.normal(size=n)}
+    args = ({"right": 1.0, "left": 1.0}, {"right_q99": 0.7, "left_q01": 0.7}, [(-1.5, -0.5), (0.5, 1.0)])
+    whole = tail_scores(dist, y, thr, *args)
     parts = [tail_scores(_rows(dist, slice(s, s + 4)), y[s:s + 4],
-                         {k: u[s:s + 4] for k, u in thr.items()}, 1.0, 0.7) for s in range(0, n, 4)]
+                         {k: u[s:s + 4] for k, u in thr.items()}, *args) for s in range(0, n, 4)]
     for k, v in whole.items():
         got = np.concatenate([p[k] for p in parts])
         if k.startswith("crts_alpha_"):          # one mean per call, repeated per row

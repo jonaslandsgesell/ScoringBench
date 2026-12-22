@@ -63,7 +63,7 @@ def design_panel(ax):
                  fontweight="bold", color=INK)
 
 
-def data_panel(ax, d="medical_charges", n=500, seed=42):
+def data_panel(ax, d="allstate_claims_severity", n=500, seed=42):
     ds = next(x for x in tcfg.DATASETS if x["name"] == d)
     _, y = load_tail_dataset(ds)
     y = y.to_numpy(dtype=float)
@@ -93,7 +93,7 @@ def data_panel(ax, d="medical_charges", n=500, seed=42):
     ax.set_yscale("log")
     ax.set_ylim(1e-5, 0.6)
     ax.set_xlim(grid[0], grid[-1])
-    ax.set_xlabel("y (medical charges)")
+    ax.set_xlabel("y (Allstate claim severity)")
     ax.set_ylabel("P(Y > y)")
     ax.grid(True, color=RULE, lw=0.5)
     ax.legend(frameon=False, fontsize=8.5, loc="lower left")

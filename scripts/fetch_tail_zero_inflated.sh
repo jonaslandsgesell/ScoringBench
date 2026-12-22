@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the 5 zero-inflated tail datasets (tail/config.py DATASETS, indices 8 to 12) from their public sources:
+# Build the 5 zero-inflated tail datasets (tail/config.py DATASETS, indices 5 to 9) from their public sources:
 # download the raw files, build them with data-foundry, export them to data/tail_zero_inflated/*.parquet.
 #
 #   bash scripts/fetch_tail_zero_inflated.sh [WORK_DIR]      # needs git, curl, uv

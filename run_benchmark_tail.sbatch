@@ -1,10 +1,10 @@
 #!/bin/bash
-# Tail track: one SLURM array task per tail dataset (13 datasets, 0-indexed; 8 to 12 need
+# Tail track: one SLURM array task per tail dataset (10 datasets, 0-indexed; 5 to 9 need
 # scripts/fetch_tail_zero_inflated.sh first).
 #
-#   sbatch --array=0-12 run_benchmark_tail.sbatch                       # context size 1000
-#   CONTEXT_SIZE=500 sbatch --array=0-12 run_benchmark_tail.sbatch
-#   MODELS="causilo_v1_5 kumo_tabular_large" sbatch --array=0-12 run_benchmark_tail.sbatch  # add models to a run
+#   sbatch --array=0-9 run_benchmark_tail.sbatch                        # context size 1000
+#   CONTEXT_SIZE=500 sbatch --array=0-9 run_benchmark_tail.sbatch
+#   MODELS="causilo_v1_5 kumo_tabular_large" sbatch --array=0-9 run_benchmark_tail.sbatch  # add models to a run
 #
 # Then rank:  python autorank_leaderboard.py --output_dir output/output_tail_univariate_d1_n1000
 #

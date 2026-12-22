@@ -39,7 +39,7 @@ AF = expit(np.linspace(logit(1e-10), logit(1 - 1e-10), 6000))   # levels used to
 N_HIST_EDGES = 800
 CHUNK = 2_000       # test rows scored at once
 
-TAIL_COLS = ["twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0"]
+TAIL_COLS = ["twcrps_right_q99", "twcrps_right_q99_smooth", "twcrps_right_cond", "fz0_right"]
 BULK_COLS = ["crps"]
 COLS = TAIL_COLS + BULK_COLS
 VARIANTS = ["TRUE", "LIGHT", "HEAVY", "BODY", "SCALE", "GAUSS"]
@@ -296,7 +296,8 @@ def row_scores(model, X: pd.DataFrame, y: np.ndarray, thr: dict, c: float, sigma
     for s in range(0, len(y), CHUNK):
         sl = slice(s, s + CHUNK)
         parts.append(tail_scores(model.predict_distribution(X.iloc[sl]), y[sl],
-                                 {k: thr[k][sl] for k in tcfg.SCORED_THRESHOLDS}, c, sigma))
+                                 {k: thr[k][sl] for k in ("right_q99", "right_cond")}, {"right": c},
+                                 {"right_q99": sigma}, []))
     return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
 
 
@@ -305,8 +306,8 @@ def stage_rows(name: str, n_rows: int, context: int, seed: int, log, n_boot: int
     rng = np.random.default_rng([seed, 7, len(name)])
     X_ctx, y_ctx = s.sample(context, rng)
     X, y = s.sample(n_rows, rng)
-    thr = {"q99": np.full(n_rows, np.quantile(y_ctx, 0.99)), "max": np.full(n_rows, y_ctx.max()),
-           "cond": runner.reference_u(X_ctx, y_ctx, X)}
+    thr = {"right_q99": np.full(n_rows, np.quantile(y_ctx, 0.99)), "right_max": np.full(n_rows, y_ctx.max()),
+           "right_cond": runner.reference_u(X_ctx, y_ctx, X, 0.95)}
     c = fz0_shift(y_ctx)
     log(f"\n=== Row level, {name}: one context of {context}, {n_rows} fresh test rows ===")
     log(f"test rows above u: { {k: int((y > u).sum()) for k, u in thr.items()} }")
@@ -325,7 +326,7 @@ def stage_rows(name: str, n_rows: int, context: int, seed: int, log, n_boot: int
     sc = {}
     for k, m in models.items():
         t0 = time.perf_counter()
-        sc[k] = row_scores(m.fit(X_ctx, y_ctx), X, y, thr, c, runner.smooth_sigma(y_ctx))
+        sc[k] = row_scores(m.fit(X_ctx, y_ctx), X, y, thr, c, runner.smooth_sigmas(y_ctx)["right_q99"])
         log(f"  scored {k} in {time.perf_counter() - t0:.1f}s")
     log("\nNon-finite row values per model/column:")
     for k, d in sc.items():

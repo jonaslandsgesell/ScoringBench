@@ -14,15 +14,15 @@ import pytest
 from scipy import stats
 
 from scoringbench.univariate.tail.metrics import fz0_shift, tail_calibration, tail_scores
-from scoringbench.univariate.tail.runner import reference_u, smooth_sigma
+from scoringbench.univariate.tail.runner import reference_u, smooth_sigmas
 from scoringbench.univariate.wrappers import DistributionPrediction
 
 FAMILIES = {"lognormal": stats.lognorm(s=1.0), "gpd_0.5": stats.genpareto(c=0.5)}
 LEVELS = np.r_[1e-6, 1e-5, 1e-4, 1e-3, 5e-3, np.linspace(0.01, 0.99, 99), 0.995, 0.999, 1 - 1e-4, 1 - 1e-5, 1 - 1e-6]
 N_CTX, N_TEST = 1000, 50_000
-MIN_Z = {**{("cry wolf q99", c): 10 for c in ("twcrps_q99", "twcrps_q99_smooth", "fz0")},
-         ("cry wolf cond", "twcrps_cond"): 10, ("too light", "twcrps_q99"): 1.5,
-         **{("too light", c): 3 for c in ("twcrps_q99_smooth", "twcrps_cond", "fz0")}}
+MIN_Z = {**{("cry wolf q99", c): 10 for c in ("twcrps_right_q99", "twcrps_right_q99_smooth", "fz0_right")},
+         ("cry wolf cond", "twcrps_right_cond"): 10, ("too light", "twcrps_right_q99"): 1.5,
+         **{("too light", c): 3 for c in ("twcrps_right_q99_smooth", "twcrps_right_cond", "fz0_right")}}
 
 
 def _data(eps, n, seed):
@@ -52,24 +52,25 @@ def case(request):
     eps = FAMILIES[request.param]
     X_ctx, y_ctx, _, _ = _data(eps, N_CTX, 1)
     X, y, mu, sg = _data(eps, N_TEST, 2)
-    u = {"q99": np.full(N_TEST, np.quantile(y_ctx, 0.99)), "cond": reference_u(X_ctx, y_ctx, X)}
+    u = {"right_q99": np.full(N_TEST, np.quantile(y_ctx, 0.99)), "right_cond": reference_u(X_ctx, y_ctx, X, 0.95)}
     tr = (float(y_ctx.min()), float(y_ctx.max()))
 
     def dist(Q):
         return DistributionPrediction.from_multi_quantile(np.sort(Q, axis=1), LEVELS, train_range=tr)
     truth = dist(mu[:, None] + sg[:, None] * eps.ppf(LEVELS))
     wrong = {"too light": dist(_too_light(eps, mu, sg)),
-             "cry wolf q99": dist(_cry_wolf(eps, mu, sg, u["q99"])),
-             "cry wolf cond": dist(_cry_wolf(eps, mu, sg, u["cond"]))}
-    score = lambda d: tail_scores(d, y, u, fz0_shift(y_ctx), smooth_sigma(y_ctx))
+             "cry wolf q99": dist(_cry_wolf(eps, mu, sg, u["right_q99"])),
+             "cry wolf cond": dist(_cry_wolf(eps, mu, sg, u["right_cond"]))}
+    sigma = {"right_q99": smooth_sigmas(y_ctx)["right_q99"]}
+    score = lambda d: tail_scores(d, y, u, {"right": fz0_shift(y_ctx)}, sigma, [])
     return {"y": y, "u": u, "truth": truth, "wrong": wrong,
             "s_truth": score(truth), "s_wrong": {k: score(d) for k, d in wrong.items()}}
 
 
 @pytest.mark.parametrize("wrong, cols", [
-    ("too light", ["twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0"]),
-    ("cry wolf q99", ["twcrps_q99", "twcrps_q99_smooth", "fz0"]),
-    ("cry wolf cond", ["twcrps_cond"]),
+    ("too light", ["twcrps_right_q99", "twcrps_right_q99_smooth", "twcrps_right_cond", "fz0_right"]),
+    ("cry wolf q99", ["twcrps_right_q99", "twcrps_right_q99_smooth", "fz0_right"]),
+    ("cry wolf cond", ["twcrps_right_cond"]),
 ])
 def test_truth_wins_every_tail_score(case, wrong, cols):
     for col in cols:
@@ -86,7 +87,7 @@ def test_tail_calibration_separates_the_forecasts(case):
         sf, pit = tail_calibration(d.native.bin_edges, d.native.probas, y, u)
         return (y > u).sum() / sf.sum(), pit[~np.isnan(pit)]
     for name in ("q99", "cond"):
-        u = case["u"][name]
+        u = case["u"][f"right_{name}"]
         r, pit = ratio(case["truth"], u)
         assert 0.85 < r < 1.15, (name, r)
         assert stats.kstest(pit, "uniform").pvalue > 1e-3, name
@@ -96,7 +97,7 @@ def test_tail_calibration_separates_the_forecasts(case):
 
 def test_cond_threshold_is_calibrated(case):
     """The cross-fitted u(x) is exceeded by about 5% of the test rows."""
-    assert 0.035 < (case["y"] > case["u"]["cond"]).mean() < 0.065
+    assert 0.035 < (case["y"] > case["u"]["right_cond"]).mean() < 0.065
 
 
 def test_quantile_representation_reproduces_the_gaussian_crps():
@@ -108,7 +109,7 @@ def test_quantile_representation_reproduces_the_gaussian_crps():
                                                    train_range=(y.min(), y.max()))
     z = (y - mu) / sg
     crps = sg * (z * (2 * stats.norm.cdf(z) - 1) + 2 * stats.norm.pdf(z) - 1 / np.sqrt(np.pi))
-    got = tail_scores(d, y, {"q99": np.full(len(y), 2.0)}, 1.0, 0.5)["crps"]
+    got = tail_scores(d, y, {"right_q99": np.full(len(y), 2.0)}, {"right": 1.0}, {"right_q99": 0.5}, [])["crps"]
     assert got.mean() == pytest.approx(crps.mean(), rel=1e-3)
 
 
@@ -116,13 +117,13 @@ def test_filtering_to_exceedances_rewards_crying_wolf(case):
     """Why every test row is scored: CRPS on the rows above u alone prefers the cry-wolf forecast
     (the forecaster's dilemma), while twCRPS on all rows prefers the truth."""
     from scoringbench.univariate.tail.metrics import twcrps
-    y, u = case["y"], case["u"]["q99"]
+    y, u = case["y"], case["u"]["right_q99"]
     above = y > u
 
     def crps_above(d):
         return twcrps(d.native.bin_edges, d.native.probas, y, -np.inf)[above].mean()
     assert crps_above(case["wrong"]["cry wolf q99"]) < crps_above(case["truth"])
-    assert case["s_wrong"]["cry wolf q99"]["twcrps_q99"].mean() > case["s_truth"]["twcrps_q99"].mean()
+    assert case["s_wrong"]["cry wolf q99"]["twcrps_right_q99"].mean() > case["s_truth"]["twcrps_right_q99"].mean()
 
 
 class _Known:
@@ -155,12 +156,17 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     df = {m: pd.read_parquet(tmp_path / "raw" / m / "syn.parquet") for m in models}
     for m, d in df.items():
         assert sorted(d["fold"]) == [0, 1] and ("error" not in d or d["error"].isna().all()), m
-        assert {"twcrps_q99", "twcrps_q99_smooth", "twcrps_cond", "fz0", "crps", "tweedie_p0", "tweedie_p1.5",
-                "one_minus_gini", "one_minus_cpa"} <= set(d.columns), m
-        assert "twcrps_max" not in d.columns and "tail_calibration" not in d.columns
-        v = d[["tailcal_occ_q99", "tailcal_ks_q99"]].to_numpy()
+        tail = {f"{s}_{side}{u}" for side, us in (("right", ("_q99", "_q99_smooth", "_cond")),
+                                                  ("left", ("_q01", "_q01_smooth", "_cond")))
+                for s, u in [(r, x) for r in ("twcrps", "twcrts") for x in us if r == "twcrps" or "smooth" not in x]
+                + [("fz0", "")]}
+        cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity", "sl") for t in ("right_q99", "left_q01")}
+        assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
+                             "one_minus_cpa"} <= set(d.columns), m
+        assert {c for c in d.columns if c.startswith(("twcrps", "twcrts", "fz0", "tailcal"))} == tail | cal, m
+        v = d[sorted(cal)].to_numpy()
         assert (np.isnan(v) | ((v >= 0) & (v <= 1))).all(), m
-        assert not {"tailcal_ks_cond", "tailcal_ks_max"} & set(d.columns), m
-    assert (df["light"]["twcrps_q99_smooth"] > df["truth"]["twcrps_q99_smooth"]).all()
+        assert d[["brier_atom", "log_atom"]].isna().all().all(), m   # continuous targets: no atom
+    assert (df["light"]["twcrps_right_q99_smooth"] > df["truth"]["twcrps_right_q99_smooth"]).all()
     run()                                                       # resume: nothing is scored again
     assert len(pd.read_parquet(tmp_path / "raw" / "truth" / "syn.parquet")) == 2
