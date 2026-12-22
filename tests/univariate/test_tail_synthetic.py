@@ -109,7 +109,7 @@ def test_order_statistic_scores_prefer_the_truth(case):
             accumulate_order_statistics(os_, e, nat.probas[rows], y[rows])
         return order_statistic_columns(os_, len(y))
     truth, light = scores(case["truth"]), scores(case["wrong"]["too light"])
-    for col in ("pareto_logs_right", "excess_crps_right"):
+    for col in ("pareto_logs_right", "owcrps_right", "owcrps_brier_right"):
         assert np.isfinite(truth[col]) and truth[col] < light[col], (col, truth[col], light[col])
 
 
@@ -180,7 +180,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
                 + [("fz0", "")]}
         cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity") for t in ("right_q99", "left_q01")}
         assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
-                             "pareto_logs_right", "excess_crps_right",
+                             "pareto_logs_right", "owcrps_right", "owcrps_brier_right",
                              "one_minus_cpa"} <= set(d.columns), m
         assert {c for c in d.columns if c.startswith(("twcrps", "twcrts", "fz0", "tailcal"))} == tail | cal, m
         v = d[sorted(cal)].to_numpy()

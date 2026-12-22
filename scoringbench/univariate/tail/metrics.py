@@ -25,11 +25,12 @@ k = N · BO_K_FRACTIONS with threshold t = Y_(N-k), the (k+1)-th largest test ou
   the Hill functional at its own (1 - k/N)-quantile (:func:`survival_log_integral`, :func:`mixture_hill`); the
   normalized outcomes Y_(N-i+1)/t, i = 1..k, are scored with the Pareto log score (:func:`pareto_log_loss`). Proper
   for γ, not for the forecast; minimised by the Hill estimate of the test set.
-* ``excess_crps_right``: on the k rows above t, the CRPS of each row's forecast law of Y/t given Y > t
-  (:func:`excess_crps`). An exception to the rule above: it scores the conditional law above t only, like the
-  severity part of tail calibration, and t is random.
+* ``owcrps_right``: outcome-weighted CRPS (Holzmann & Klar 2017, eq. 11): on the rows above t, the CRPS of each
+  row's forecast law of Y/t given Y > t (:func:`excess_crps`), 0 elsewhere. Proper but blind to P(Y > t).
+* ``owcrps_brier_right``: the same plus the Brier score of P(Y > t) on every row (:func:`exceedance_brier`), their
+  eq. (12), which is strictly locally proper. Both are divided by the number of exceedances.
 
-Both read S = 1 - F as Pareto pieces between positive tail edges, not as the histogram's uniform density
+All three read S = 1 - F as Pareto pieces between positive tail edges, not as the histogram's uniform density
 (:func:`_tail_integrals`).
 
 On the predicted mean only (:func:`mean_scores`):
@@ -382,6 +383,12 @@ def excess_crps(edges, probas, y: np.ndarray, t: float) -> np.ndarray:
     with np.errstate(invalid="ignore", divide="ignore"):
         out = np.where(St > 0, num / St ** 2, y - t) / t
     return out
+
+
+def exceedance_brier(edges, probas, y: np.ndarray, t: float) -> np.ndarray:
+    """Per-row Brier score (1{y > t} - S(t))^2 of the forecast probability S(t) of exceeding t, S as in _tail_integrals."""
+    St = _tail_integrals(edges, probas, np.array([t]), 1, 0)[0][:, 0]
+    return ((np.asarray(y) > t) - St) ** 2
 
 
 CRTS_ALPHA = 1.01   # closest to the log score of the main track's orders; alpha = 2 is the Brier/CRPS end

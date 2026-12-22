@@ -5,7 +5,7 @@ import pytest
 from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
-from scoringbench.univariate.tail.metrics import (atom_scores, calibration_errors, cpa, excess_crps, gini,
+from scoringbench.univariate.tail.metrics import (atom_scores, calibration_errors, cpa, exceedance_brier, excess_crps, gini,
                                                   mean_scores, mixture_hill, orient, main_track_crts, pareto_log_loss,
                                                   survival_log_integral, tail_calibration, tail_scores,
                                                   tweedie_deviance, twcrps, twcrps_smooth, twcrts, var_es)
@@ -424,6 +424,20 @@ def test_excess_crps_matches_quadrature():
             pts = sorted({y[i], *edges[i][edges[i] > t]})
             want = integrate.quad(lambda z: (G(z) - (y[i] <= z)) ** 2, t, hi, points=pts, limit=500)[0] / t
             assert got[i] == pytest.approx(want, abs=1e-8)
+
+
+def test_only_the_brier_term_sees_the_exceedance_probability():
+    """Holzmann & Klar (2017): the outcome-weighted CRPS ignores P(Y > t); the Brier term of their eq. (12) does not."""
+    edges = np.broadcast_to(np.array([0.5, 1.0, 2.0, 4.0, 8.0, 16.0]), (2, 6))
+    p = np.array([0.5, 0.3, 0.1, 0.07, 0.03])
+    heavier = np.r_[p[:2] * 0.8, p[2:] * (1 + 0.8 * p[:2].sum() * 0.25 / p[2:].sum())]   # same shape above t = 2
+    probas = np.stack([p, heavier / heavier.sum()])
+    y, t = np.array([3.0, 3.0]), 2.0
+    crps = excess_crps(edges, probas, y, t)
+    assert crps[0] == pytest.approx(crps[1], rel=1e-12)
+    brier = exceedance_brier(edges, probas, np.array([3.0, 3.0]), t)
+    assert brier == pytest.approx((1 - probas[:, 2:].sum(axis=1)) ** 2)
+    assert brier[0] != pytest.approx(brier[1])
 
 
 def test_pareto_log_loss_is_minimised_at_the_hill_estimate():

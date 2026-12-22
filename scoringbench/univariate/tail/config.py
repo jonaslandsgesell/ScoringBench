@@ -33,7 +33,7 @@ SCORED_THRESHOLDS = ("right_q99", "right_cond", "left_q01", "left_cond")   # twc
 SMOOTH_THRESHOLDS = ("right_q99", "left_q01")                               # twcrps_<side>_<u>_smooth
 CALIBRATION_THRESHOLDS = ("right_q99", "left_q01")                          # tailcal_occurrence_<side>_<u>, tailcal_severity_<side>_<u>
 FZ0_THRESHOLDS = {"right": "right_q99", "left": "left_q01"}   # fz0_<side> is NaN when this one is
-BO_K_FRACTIONS = (0.001, 0.002, 0.005, 0.01)   # k/N of the upper order statistics scored by pareto_logs, excess_crps
+BO_K_FRACTIONS = (0.001, 0.002, 0.005, 0.01)   # k/N of the upper order statistics scored by pareto_logs, owcrps, owcrps_brier
 ATOM_MIN_SHARE: float = 0.05   # a training value is an atom when at least this share of training targets equals it
 
 # A short line-up of MODELS keys, so a full run stays affordable: two TabPFN versions, another
