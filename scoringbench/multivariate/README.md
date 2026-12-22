@@ -61,6 +61,23 @@ chain orders have no closed form, nor for the native joint samplers
 given observed targets. The leaderboard ranks `conditional_crps` over `chained` +
 `independent`; the other models simply omit the column.
 
+### Conditional scaled CRPS (`conditional_scrps`) — chained and independent models
+
+The CRPS is in the units of its target, so rescaling one target by `c` scales its
+cCRPS term by `c`, and the target with the largest scale dominates the sum.
+`conditional_scrps` replaces each term with the scaled CRPS of Bolin & Wallin
+(2023), oriented as a loss:
+
+```
+SCRPS(F, y) = E|X − y| / E|X − X'| + ½ log E|X − X'|
+```
+
+The SCRPS is strictly proper on forecasts whose mean exists. Rescaling a target
+by `c` shifts the SCRPS of every forecast by the same `½ log c`, so the
+differences between models do not depend on the scale of any target. It is
+computed in closed form on the same piecewise-linear CDF as the cCRPS, reported
+by the same wrappers, and can be negative.
+
 ### HDR coverage (`coverage_{20,40,60,80,90,95}`) — all models
 
 The multivariate analogue of central-interval coverage, computed from the draws

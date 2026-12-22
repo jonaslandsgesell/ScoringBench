@@ -322,6 +322,16 @@ class BaseSampler:
                               dtype=self._DTYPE, device=self._torch_device)
         return crps_piecewise_linear(nodes.edges, nodes.cdf, y_t).detach().cpu().numpy()
 
+    def scrps(self, X, y) -> np.ndarray:
+        """Scaled CRPS (Bolin & Wallin 2023) of ``F_{Y|X_i}`` at one value per row, as a loss.
+
+        Computed in closed form on the same piecewise-linear CDF as :meth:`crps`.
+        """
+        nodes = self._node_tensors(X)
+        y_t = torch.as_tensor(np.asarray(y, dtype=np.float64).ravel(),
+                              dtype=self._DTYPE, device=self._torch_device)
+        return scrps_piecewise_linear(nodes.edges, nodes.cdf, y_t).detach().cpu().numpy()
+
 
 def crps_piecewise_linear(edges: torch.Tensor, cdf: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     """Closed-form CRPS for a per-row monotone piecewise-linear CDF on a grid.
@@ -389,3 +399,31 @@ def crps_piecewise_linear(edges: torch.Tensor, cdf: torch.Tensor, y: torch.Tenso
     left_tail = torch.clamp(edges[:, 0] - y, min=0.0)
     right_tail = torch.clamp(y - edges[:, -1], min=0.0)
     return bin_integral + left_tail + right_tail
+
+
+def mean_abs_difference_piecewise_linear(edges: torch.Tensor, cdf: torch.Tensor) -> torch.Tensor:
+    """``E|X - X'|`` for independent ``X, X' ~ F_i``, per row, via ``2 ∫ F (1 - F) dz``.
+
+    On a linear bin of width ``w`` where ``F`` runs from ``a`` to ``b``,
+    ``∫ F dz = w (a + b) / 2`` and ``∫ F² dz = (w/3)(a² + ab + b²)``; the flat
+    tails contribute nothing.
+    """
+    a = cdf[:, :-1]
+    b = cdf[:, 1:]
+    w = edges[:, 1:] - edges[:, :-1]
+    integral_f = w * (a + b) / 2.0
+    integral_f2 = w / 3.0 * (a * a + a * b + b * b)
+    return 2.0 * (integral_f - integral_f2).sum(dim=1)
+
+
+def scrps_piecewise_linear(edges: torch.Tensor, cdf: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """Closed-form scaled CRPS for a per-row piecewise-linear CDF, as a loss (lower is better).
+
+    ``SCRPS(F, y) = E|X - y| / E|X - X'| + ½ log E|X - X'|``, the negative of
+    Bolin & Wallin (2023, Eq. 3). Rescaling ``F`` and ``y`` by ``c > 0`` shifts
+    it by ``½ log c`` for every forecast. ``E|X - y|`` follows from the
+    identity ``CRPS = E|X - y| - ½ E|X - X'|``.
+    """
+    mean_abs_diff = mean_abs_difference_piecewise_linear(edges, cdf)
+    mean_abs_error = crps_piecewise_linear(edges, cdf, y) + 0.5 * mean_abs_diff
+    return mean_abs_error / mean_abs_diff + 0.5 * torch.log(mean_abs_diff)
