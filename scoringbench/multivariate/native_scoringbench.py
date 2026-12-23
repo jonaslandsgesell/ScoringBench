@@ -79,7 +79,7 @@ def enumerate_native_scoringbench(target_dim: int, sample_size: int,
     """Stable-ordered configs for every flagged dataset with at least ``target_dim`` targets.
 
     ``target_dim`` selects the leading ``target_dim`` targets (``target_0..``, the
-    column order of ``Y.parquet``; the KCI flag is computed on the first two).
+    column order of ``Y.parquet``; the KCI flag is computed on all targets).
     Datasets with fewer targets are skipped rather than padded, and non-i.i.d.
     datasets (``groups`` or ``split`` in ``description.json``) are skipped.
 

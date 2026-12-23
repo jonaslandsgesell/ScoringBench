@@ -5,6 +5,12 @@ The multivariate benchmark evaluates **purely sample-based** models on
 from draws (energy score, variogram score, Dawid-Sebastiani), plus a
 sample-based highest-density-region (HDR) coverage diagnostic.
 
+In every fold, each target is standardized with the mean and standard deviation
+of the training fold, and all models are fit and scored on that scale. Without
+it, the energy and variogram scores are dominated by the target with the
+largest scale and lose the dependence between targets. A fixed map per target
+keeps every score proper (transformation principle, Pic et al. 2025).
+
 Everything lives under `scoringbench/multivariate/`; edit
 `scoringbench/multivariate/models.py` (`MODELS`) to add / swap models.
 
@@ -61,6 +67,23 @@ chain orders have no closed form, nor for the native joint samplers
 given observed targets. The leaderboard ranks `conditional_crps` over `chained` +
 `independent`; the other models simply omit the column.
 
+### Conditional scaled CRPS (`conditional_scrps`) — chained and independent models
+
+The CRPS is in the units of its target, so rescaling one target by `c` scales its
+cCRPS term by `c`, and the target with the largest scale dominates the sum.
+`conditional_scrps` replaces each term with the scaled CRPS of Bolin & Wallin
+(2023), oriented as a loss:
+
+```
+SCRPS(F, y) = E|X − y| / E|X − X'| + ½ log E|X − X'|
+```
+
+The SCRPS is strictly proper on forecasts whose mean exists. Rescaling a target
+by `c` shifts the SCRPS of every forecast by the same `½ log c`, so the
+differences between models do not depend on the scale of any target. It is
+computed in closed form on the same piecewise-linear CDF as the cCRPS, reported
+by the same wrappers, and can be negative.
+
 ### HDR coverage (`coverage_{20,40,60,80,90,95}`) — all models
 
 The multivariate analogue of central-interval coverage, computed from the draws
@@ -97,7 +120,7 @@ with `--source`. They return the same `(X, Y)` contract (`Y` has columns
 
 | `--source` | How the `d` targets are built |
 | --- | --- |
-| `scoringbench` | **Default:** real multi-target datasets from the [`multitarget_datasets`](https://github.com/jonaslandsgesell/multitarget_datasets) git submodule (`scoringbench/multivariate/multitarget_datasets`) whose `description.json` has `has_conditional_multitarget_dependence: true` — the dataset repository's model-free KCI + residual distance-correlation screen at d=2. 49/31/17/9 datasets at d=2/3/5/10. Only the i.i.d. collection (`data/`) is used: the repository's experimental non-i.i.d. datasets (`dependent_datasets/`, group labels or a creator-prescribed split) are not loaded, so every dataset is cross-validated with a shuffled `KFold`. |
+| `scoringbench` | **Default:** real multi-target datasets from the [`multitarget_datasets`](https://github.com/jonaslandsgesell/multitarget_datasets) git submodule (`scoringbench/multivariate/multitarget_datasets`) whose `description.json` has `has_conditional_multitarget_dependence: true` — the dataset repository's model-free KCI + residual distance-correlation screen over all targets. Only the i.i.d. collection (`data/`) is used: the repository's experimental non-i.i.d. datasets (`dependent_datasets/`, group labels or a creator-prescribed split) are not loaded, so every dataset is cross-validated with a shuffled `KFold`. |
 | `promoted_scoringbench` | Univariate ScoringBench datasets with the most conditionally dependent features promoted to targets (`scripts/promote_targets`). |
 | `synthetic` | Nonlinear conditional means plus feature-independent, jointly sampled R-vine residuals (see below). |
 

@@ -565,8 +565,10 @@ def test_run_fold_includes_all_scoring_rules_and_point_metrics():
         {"sample_based": lambda: model}, seed=0,
     )
     metrics = results["sample_based"]
-    expected_rules = compute_scoring_rules(pred, targets.to_numpy())
-    expected_point = compute_point_metrics(pred, targets.to_numpy())
+    # run_fold scores on targets standardized with the training fold: 0, 1 -> -1, 1.
+    standardized = np.array([[-1.0, -1.0], [1.0, 1.0]])
+    expected_rules = compute_scoring_rules(pred, standardized)
+    expected_point = compute_point_metrics(pred, standardized)
 
     assert set(metrics) == set(SCORING_RULE_KEYS) | set(HDR_COVERAGE_KEYS) | set(expected_point) | {
         "fit_time", "predict_time", "train_time",
@@ -676,3 +678,26 @@ def test_hdr_coverage_is_invariant_to_draw_order_structure():
     sorted_samples = np.take_along_axis(samples, np.argsort(samples[..., :1], axis=1), axis=1)
     out = compute_hdr_coverage(make_pred(sorted_samples), y)
     assert out["coverage_80"] == pytest.approx(0.8, abs=0.05)
+
+
+def test_run_fold_standardizes_targets_with_training_fold():
+    rng = np.random.default_rng(3)
+    features = pd.DataFrame({"feature": rng.normal(size=50)})
+    targets = pd.DataFrame({"a": rng.normal(5.0, 0.01, size=50), "b": rng.normal(-3.0, 1000.0, size=50)})
+    train, test = slice(0, 40), slice(40, 50)
+    pred = make_pred(rng.normal(size=(10, 8, 2)))
+    model = Mock()
+    model.predict_ensemble.return_value = pred
+
+    results = run_fold(
+        features.iloc[train].copy(), features.iloc[test].copy(),
+        targets.iloc[train], targets.iloc[test],
+        {"m": lambda: model}, seed=0,
+    )
+    fitted_targets = model.fit.call_args.args[1]
+    np.testing.assert_allclose(fitted_targets.mean(axis=0), 0.0, atol=1e-12)
+    np.testing.assert_allclose(fitted_targets.std(axis=0, ddof=0), 1.0)
+
+    mean, std = targets.iloc[train].mean(), targets.iloc[train].std(ddof=0)
+    expected = compute_scoring_rules(pred, ((targets.iloc[test] - mean) / std).to_numpy())
+    assert {k: results["m"][k] for k in SCORING_RULE_KEYS} == pytest.approx(expected)

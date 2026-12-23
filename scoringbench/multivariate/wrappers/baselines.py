@@ -198,19 +198,27 @@ class IndependentMultiOutputWrapper(_ComposedMultiOutputWrapper):
         float
             Mean over test instances of ``Σ_k CRPS_k``.  Lower is better.
         """
+        return self._summed_marginal_score(X, Y, "crps")
+
+    def conditional_scrps(self, X, Y) -> float:
+        """Conditional scaled CRPS: :meth:`conditional_crps` with each term replaced by the SCRPS."""
+        return self._summed_marginal_score(X, Y, "scrps")
+
+    def _summed_marginal_score(self, X, Y, score: str) -> float:
         if not self._samplers:
-            raise RuntimeError("conditional_crps requires a fitted wrapper.")
+            raise RuntimeError(f"conditional {score} requires a fitted wrapper.")
         X = as_2d_features(X)
         Y = as_2d_targets(Y)
         if Y.shape[1] != self._d:
             raise ValueError(
                 f"Y has {Y.shape[1]} targets but the wrapper was fit on d={self._d}."
             )
-        ccrps = np.zeros(X.shape[0], dtype=np.float64)
+        total = np.zeros(X.shape[0], dtype=np.float64)
         for target_dim in range(self._d):
-            ccrps += np.asarray(
-                self._samplers[target_dim].crps(X, Y[:, target_dim]), dtype=np.float64)
-        return float(ccrps.mean())
+            total += np.asarray(
+                getattr(self._samplers[target_dim], score)(X, Y[:, target_dim]),
+                dtype=np.float64)
+        return float(total.mean())
 
 
 # ---------------------------------------------------------------------------
@@ -511,8 +519,15 @@ class ChainedMultiOutputWrapper(_ComposedMultiOutputWrapper):
             Mean over test instances of ``Σ_t CRPS_t``, averaged over chain
             orders.  Lower is better.
         """
+        return self._chain_rule_score(X, Y, "crps")
+
+    def conditional_scrps(self, X, Y) -> float:
+        """Conditional scaled CRPS: :meth:`conditional_crps` with each term replaced by the SCRPS."""
+        return self._chain_rule_score(X, Y, "scrps")
+
+    def _chain_rule_score(self, X, Y, score: str) -> float:
         if not self._chains:
-            raise RuntimeError("conditional_crps requires a fitted chained wrapper.")
+            raise RuntimeError(f"conditional {score} requires a fitted chained wrapper.")
         X = as_2d_features(X)
         Y = as_2d_targets(Y)
         if Y.shape[1] != self._d:
@@ -523,16 +538,17 @@ class ChainedMultiOutputWrapper(_ComposedMultiOutputWrapper):
 
         per_order = np.zeros(len(self._chains), dtype=np.float64)
         for order_index, (order, chain) in enumerate(zip(self._orders, self._chains)):
-            ccrps = np.zeros(n_test, dtype=np.float64)
+            total = np.zeros(n_test, dtype=np.float64)
             for position, target_dim in enumerate(order):
                 preceding_dims = order[:position]
                 # Condition each sequential conditional on the TRUE earlier
                 # targets (teacher forcing), matching the fit-time augmentation.
                 X_aug = (X if position == 0
                          else np.concatenate([X, Y[:, preceding_dims]], axis=1))
-                ccrps += np.asarray(
-                    chain[position].crps(X_aug, Y[:, target_dim]), dtype=np.float64)
-            per_order[order_index] = float(ccrps.mean())
+                total += np.asarray(
+                    getattr(chain[position], score)(X_aug, Y[:, target_dim]),
+                    dtype=np.float64)
+            per_order[order_index] = float(total.mean())
         return float(per_order.mean())
 
     def _draw(self, X, m, rng):
