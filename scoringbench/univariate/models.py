@@ -62,6 +62,7 @@ from .wrappers import (
     SurjectorsWrapper,
     EXAONETabularWrapper,
     EXAONETabularV15Wrapper,
+    TabPOINTWrapper,
     LimiXWrapper,
     MitraFinetuneWrapper,
     AshlarDressedWrapper,
@@ -264,6 +265,9 @@ MODELS = {
     "tabdptv1_3": lambda: TabDPTWrapper(n_ensembles=8),
     "exaonetabular": lambda: EXAONETabularWrapper(device="cuda:0"),
     "exaonetabular_v1_5": lambda: EXAONETabularV15Wrapper(preset="base", device="cuda:0"),
+    # One fixed protocol; the predictive distribution is training-free (shape and width chosen
+    # on held-out training rows inside the package).
+    "tabpoint": lambda: TabPOINTWrapper(device="cuda:0"),
     "limix2": lambda: LimiXWrapper(),
     "finetune_mitra2_steps_50": lambda: MitraFinetuneWrapper(
         checkpoint_dir=resolve_mitra2_checkpoint(),

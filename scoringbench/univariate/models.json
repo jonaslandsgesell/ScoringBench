@@ -637,5 +637,14 @@
       "huggingface": "https://huggingface.co/aiden-jeon/tabsil-1-5/tree/dc1cdfafecbb6e0483309c3e7cf05f4b39777778",
       "github": "https://github.com/Aiden-Jeon/tabsil/tree/v0.2.2"
     }
+  },
+  {
+    "model_name": "tabpoint",
+    "organization": "RGK Lab, University of Toronto",
+    "links": {
+      "paper": null,
+      "huggingface": "https://huggingface.co/kingofabs/tabpoint/tree/a1086a03f8cad284b420938a80de3176525696c0",
+      "github": "https://github.com/rgklab/tabpoint/tree/0ab71ce7f48577a61bcae3d442f219480f7d26d3"
+    }
   }
 ]

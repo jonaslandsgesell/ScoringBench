@@ -372,6 +372,16 @@ def _make_exaonetabular_v1_5():
     return EXAONETabularV15Wrapper(preset="fast")
 
 
+def _make_tabpoint():
+    """TabPOINT — CUDA only; reads the gated checkpoint (or the folder in TABPOINT_CHECKPOINT)."""
+    pytest.importorskip("tabpoint")
+    import torch
+    if not torch.cuda.is_available():
+        pytest.skip("TabPOINT requires CUDA")
+    from scoringbench.univariate.wrappers.tabpoint import TabPOINTWrapper
+    return TabPOINTWrapper()
+
+
 def _make_forest_diffusion():
     """ForestDiffusion (XGBoost-based flow) — small/fast settings for CI."""
     pytest.importorskip("ForestDiffusion")
@@ -458,6 +468,7 @@ MODEL_FACTORIES = [
     pytest.param(("EXAONETabularWrapper",     _make_exaonetabular),  id="EXAONETabularWrapper",
                  marks=pytest.mark.skip(reason="predict() hangs after fit — disabled until fixed")),
     pytest.param(("EXAONETabularV15Wrapper",  _make_exaonetabular_v1_5), id="EXAONETabularV15Wrapper"),
+    pytest.param(("TabPOINTWrapper",          _make_tabpoint),     id="TabPOINTWrapper"),
 ]
 
 # CDE (freelunchtheorem) estimators — one registry entry per maintained preset.
