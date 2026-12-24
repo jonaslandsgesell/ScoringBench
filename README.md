@@ -37,14 +37,20 @@ Typical directory structure:
 
 ## Workflow
 
-1. `git clone --recurse-submodules https://github.com/jonaslandsgesell/ScoringBench.git` (needs `git lfs install`; the multivariate datasets are the submodule `scoringbench/multivariate/multitarget_datasets`)
+1. `git clone --recurse-submodules https://github.com/jonaslandsgesell/ScoringBench.git` (needs `git lfs install`; in an existing clone run `git submodule update --init`; the multivariate datasets are the submodule `scoringbench/multivariate/multitarget_datasets`)
 2. Add your custom wrapper with a unique name (see `scoringbench/univariate/wrappers/` and inherit `ProbabilisticWrapper`).
-3. Run (optionally only) your model, writing into the ledger folder of the output repository (other models' results there) are left untouched:
-   `python run_bench_regression.py [--models <model_name>] --output_dir output/output_univariate_scoringbench_d1_n3000`
-4. `python autorank_leaderboard.py --output_dir output/output_univariate_scoringbench_d1_n3000`
-5. Commit aggregated per-model Parquet files (`output/*.parquet`) and the generated JSON ranking files in `output/figures/leaderboard/` to git LFS. Since the output repository is separate from the main repository, push to both. This serves as a public ledger and allows traceability.
-6. Create a pull request to the ScoringBench repository for review; contributions that meet standards will be merged.
-7. Upon merge, https://scoringbench.com will automatically display the updated leaderboard; the data is also available in the repository.
+3. Run your model, writing into the ledger folder of the output repository (other models' results there are left untouched). Prefer a SLURM array, see [Parallel HPC Execution](#parallel-hpc-execution-slurm). Without a cluster, run [sequentially](#sequential-execution-no-cluster):
+   `python run_bench_regression.py --models <model_name> --output_dir output/output_univariate_scoringbench_d1_n3000`
+4. Rank. This must run before you commit any results; it writes the aggregated `<model_name>.parquet` and the JSON ranking files:
+   `python autorank_leaderboard.py --output_dir output/output_univariate_scoringbench_d1_n3000`
+5. Open two pull requests that link to each other:
+   - **Results**, to [ScoringBenchOutput](https://github.com/jonaslandsgesell/ScoringBenchOutput) (the `output` submodule): your aggregated `<model_name>.parquet` and the regenerated `figures/leaderboard/cd_data_*.json`, both through git LFS. Never commit the `raw/` folders; they are in `.gitignore`. This serves as a public ledger and allows traceability.
+   - **Wrapper**, to [ScoringBench](https://github.com/jonaslandsgesell/ScoringBench): the wrapper, its registration, dependency and tests. **Do not commit the changed `output` submodule pointer**, and do not commit `.sbatch` files that you changed for your own cluster.
+   If a remote changed in the meantime, prefer `git pull --rebase` to a merge. In the output repository, do not merge the ranking JSON files: take the remote state, add your `<model_name>.parquet` again and rerun `autorank_leaderboard.py`.
+6. The maintainers review and merge both pull requests, and then bump the `output` submodule. This keeps the code separate from the results.
+7. https://scoringbench.com will then automatically display the updated leaderboard; the data is also available in the repository.
+
+With [Claude Code](https://claude.com/claude-code), the skills `add-model`, `run-model` and `submit-model` in `.claude/skills/` guide you through these steps.
 
 ## Multivariate benchmark (d-dimensional targets)
 
@@ -146,15 +152,34 @@ assert not np.any(np.isinf(dist.mean())), "Predictions contain Inf"
 
 ### Parallel HPC Execution (SLURM)
 
-Run the full benchmark in parallel across datasets:
+Run the benchmark in parallel, one dataset per array task (98 datasets, indices 0–97):
 
 ```bash
-# All datasets (0–100) in parallel:
-sbatch --array=0-100 run_benchmark.sbatch
+# One model, results into the ledger folder:
+sbatch --array=0-97 run_benchmark.sbatch --models <model_name> \
+    --output_dir output/output_univariate_scoringbench_d1_n3000
 
 # Single dataset:
-sbatch --array=42 run_benchmark.sbatch
+sbatch --array=42 run_benchmark.sbatch --models <model_name> \
+    --output_dir output/output_univariate_scoringbench_d1_n3000
 
-# Sequential mode:
-sbatch run_benchmark.sbatch
+# All models, results into ./output_3000:
+sbatch --array=0-97 run_benchmark.sbatch
+
+# Sequential mode, all datasets in one job:
+sbatch run_benchmark.sbatch --models <model_name> \
+    --output_dir output/output_univariate_scoringbench_d1_n3000
 ```
+
+Arguments after the script name go to `run_bench_regression.py`. Set the partition, GPU, memory and time of your cluster with `sbatch` flags before the script name, for example `--partition=<p> --gres=gpu:1 --mem=<m>`. They override the `#SBATCH` lines, so the file needs no edit.
+
+### Sequential execution (no cluster)
+
+Run all datasets one after the other on your own machine:
+
+```bash
+python run_bench_regression.py --models <model_name> \
+    --output_dir output/output_univariate_scoringbench_d1_n3000
+```
+
+If the run stops, start the same command again. It skips the finished folds.

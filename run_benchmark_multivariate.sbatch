@@ -20,6 +20,17 @@
 # Usage — sequential (all datasets in one job):
 #   sbatch run_benchmark_multivariate.sbatch
 #
+# Arguments after the script name go to the Python runner and override the defaults
+# below. Usage — one model, results into the ledger folder:
+#   sbatch --array=0-<N-1> run_benchmark_multivariate.sbatch --models <model_name> \
+#       --output_dir output/output_multivariate_scoringbench_d2_n3000 --source scoringbench --target_dim 2
+# Pass --output_dir whenever you pass --source or --target_dim: the default folder
+# follows the variables below, not the arguments.
+#
+# Set the partition, GPU, memory and time of your cluster with sbatch flags. They
+# override the #SBATCH lines, so this file needs no edit:
+#   sbatch --partition=<p> --gres=gpu:1 --mem=<m> --time=<t> --array=... run_benchmark_multivariate.sbatch ...
+#
 # GPUs --gres=gpu:RTX-A6000:1  --gres=gpu:RTX-PRO-6000:1 --gres=gpu:H200:1 (smaller to larger)
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:1
@@ -53,12 +64,12 @@ if [ -n "${SLURM_ARRAY_TASK_ID}" ]; then
         --source "${SOURCE}" \
         --sample_size "${SAMPLE_SIZE}" \
         --target_dim "${TARGET_DIM}" \
-        --output_dir "${OUTPUT_DIR}"
+        --output_dir "${OUTPUT_DIR}" "$@"
 else
     # Sequential mode: run all datasets in one job
     python run_bench_regression_multivariate.py \
         --source "${SOURCE}" \
         --sample_size "${SAMPLE_SIZE}" \
         --target_dim "${TARGET_DIM}" \
-        --output_dir "${OUTPUT_DIR}"
+        --output_dir "${OUTPUT_DIR}" "$@"
 fi

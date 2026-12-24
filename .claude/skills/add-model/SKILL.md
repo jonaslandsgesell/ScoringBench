@@ -1,6 +1,6 @@
 ---
 name: add-model
-description: Add a new probabilistic regression model to the ScoringBench benchmark. Use this skill whenever the user wants to integrate a new tabular probabilistic-regression model into ScoringBench — even if they just say "add X model", "integrate X", "support X", or "wrap X for the benchmark". Creates the ProbabilisticWrapper subclass, registers it for lazy import, wires it into the MODELS registry in scoringbench/univariate/models.py under a UNIQUE, version-stamped model name, and documents how to run, rank, and submit results. Reads existing similar wrappers for inspiration and optionally fetches a documentation URL to understand the new model's API.
+description: Add a new probabilistic regression model to the ScoringBench benchmark. Use this skill whenever the user wants to integrate a new tabular probabilistic-regression model into ScoringBench — even if they just say "add X model", "integrate X", "support X", or "wrap X for the benchmark". Creates the ProbabilisticWrapper subclass, registers it for lazy import, wires it into the MODELS registry in scoringbench/univariate/models.py under a UNIQUE, version-stamped model name, and hands over to run-model and submit-model for the benchmark run and the pull requests. Reads existing similar wrappers for inspiration and optionally fetches a documentation URL to understand the new model's API.
 argument-hint: <ModelName> [<pip-package>] [<doc-url>]
 user-invocable: true
 ---
@@ -18,17 +18,32 @@ registered for lazy import in `scoringbench/univariate/wrappers/__init__.py`, th
 `MODELS` dict in `scoringbench/univariate/models.py` under a **unique, version-stamped model
 name** (the name becomes the on-disk results key and the leaderboard label).
 
-You typically touch **four files** and **add one wrapper module**:
+You typically touch **five files** and **add one wrapper module**:
 
 1. `scoringbench/univariate/wrappers/<model_key>.py` — new wrapper module
 2. `scoringbench/univariate/wrappers/__init__.py` — lazy-import registration + `__all__`
 3. `scoringbench/univariate/models.py` — import the class and add a `MODELS` entry
 4. `requirements_models.txt` — declare the optional pip dependency
-5. `tests/wrapper/test_wrapper_integration.py` — add the model to the shared
+5. `tests/univariate/wrapper/test_wrapper_integration.py` — add the model to the shared
    integration suite
+6. `scoringbench/univariate/models.json` — organization and links of the model
 
 Read `references/wrapper_patterns.md` for the three ways to build a wrapper and
 pointers to the relevant source files.
+
+---
+
+## Prerequisites: Git LFS and submodules
+
+The results in `output` are a submodule whose parquet and JSON files are stored with Git LFS. Set
+both up first; the name check in Step 0 reads that folder:
+
+```bash
+git lfs version                  # if missing, install it, e.g. brew/apt install git-lfs
+git lfs install
+git submodule update --init      # for a new clone: git clone --recurse-submodules <url>
+git -C output lfs pull
+```
 
 ---
 
@@ -51,15 +66,15 @@ missing or unclear):
 ### Naming rules (critical — enforce these)
 
 The `model_name` registry key is the **single source of identity**: it is the
-key in `MODELS`, the folder under `output/raw/<model_name>/`, the aggregated
-`output/<model_name>.parquet`, and the leaderboard label. Therefore:
+key in `MODELS`, the folder `<output_dir>/raw/<model_name>/`, the aggregated
+`<output_dir>/<model_name>.parquet`, and the leaderboard label. Therefore:
 
 - **It MUST be unique.** Reusing an existing key silently overwrites another
   model's results and corrupts the leaderboard ledger. Before choosing a name,
   list the existing keys and confirm there is no collision:
   - `grep -oE '"[a-z0-9_.]+":\s*lambda' scoringbench/univariate/models.py` (and check the
     `dict_*` comprehensions for templated keys), and
-  - `ls output/raw/` to see names that already have committed results.
+  - `ls output/output_*/*.parquet` to see names that already have committed results.
 - **It MUST encode the version** of the model/checkpoint/library (e.g.
   `tabpfn_v2_6`, `tabpfn_realv2_5`, `tabiclv2`, `xgblss_Gaussian`). Bumping a
   model version means a **new key** (e.g. `ngboost_normal_v0_5` →
@@ -149,7 +164,10 @@ front script `run_bench_regression.py` just imports `MODELS` from there:
    comprehension (see `dict_finetuned_models`, `dict_cde_models`) with a
    late-binding default arg to avoid the closure bug. `references/wrapper_patterns.md`
    has the details.
-3. Re-confirm the key does not already exist in `MODELS` nor under `output/raw/`.
+3. Add an entry with the same `model_name` to
+   [scoringbench/univariate/models.json](scoringbench/univariate/models.json): the organization and
+   the paper, Hugging Face and GitHub links. Follow the existing entries.
+4. Re-confirm the key does not already exist in `MODELS` nor as a parquet in `output/output_*/`.
 
 ---
 
@@ -165,13 +183,13 @@ a heavy/conflict-prone transitive tree (see the `surjectors` entry).
 ## Step 7: Register the wrapper in the integration tests
 
 Add the model to the shared wrapper integration suite under
-[tests/wrapper](tests/wrapper) so it is exercised on the standard 1-D regression
+[tests/univariate/wrapper](tests/univariate/wrapper) so it is exercised on the standard 1-D regression
 alongside every other wrapper. Read
-[tests/wrapper/test_wrapper_integration.py](tests/wrapper/test_wrapper_integration.py)
+[tests/univariate/wrapper/test_wrapper_integration.py](tests/univariate/wrapper/test_wrapper_integration.py)
 (and `test_sample_based_wrappers.py` for way-3 models) and follow its
 "Adding a new model" instructions: write a zero-arg `_make_<name>()` factory and
 append a `pytest.param` entry to `MODEL_FACTORIES`. Models whose optional package
-is missing are skipped automatically. Run `python -m pytest tests/wrapper` and
+is missing are skipped automatically. Run `python -m pytest tests/univariate/wrapper` and
 confirm the new parametrization passes (or skips cleanly when uninstalled).
 
 ---
@@ -194,52 +212,22 @@ forcing a CPU run.
 
 ---
 
-## Step 9: Run, rank, and submit (the contribution workflow)
+## Step 9: Hand over to run and submit
 
-This is the official ScoringBench contribution workflow from
-[README.md](README.md). Walk the user through it — **do not push or open PRs on
-their behalf without confirmation**:
+Two other skills cover the rest of the contribution workflow:
 
-1. **Clone with submodules** (if not already cloned):
-   ```bash
-   git clone --recurse-submodules https://github.com/jonaslandsgesell/ScoringBench.git
-   ```
-2. **Add your custom wrapper with a unique name** — see `scoringbench/univariate/wrappers/`
-   and inherit `ProbabilisticWrapper` (Steps 3–7 above). The `model_name` key in
-   `MODELS` must be unique and version-stamped (Step 0).
-3. **Run the benchmark for the new model only**, writing into the ledger folder
-   of the output repository (other models' results there are left untouched):
-   ```bash
-   python run_bench_regression.py --models <model_name> \
-       --output_dir output/output_univariate_scoringbench_d1_n3000
-   ```
-   Outputs land in `<output_dir>/raw/<model_name>/<dataset_name>.parquet`. On a
-   cluster you can fan out across datasets:
-   ```bash
-   sbatch --array=0-100 run_benchmark.sbatch
-   ```
-4. **Aggregate + rank** to build the leaderboard:
+1. `run-model` runs the full benchmark for the new `model_name`, preferably as a parallel cluster
+   job, and checks that every fold succeeded. It then **ranks** the model with autorank:
    ```bash
    python autorank_leaderboard.py --output_dir output/output_univariate_scoringbench_d1_n3000
    ```
-   This writes aggregated `<output_dir>/<model_name>.parquet` and the JSON ranking
-   files + LaTeX tables in `<output_dir>/figures/leaderboard/`.
-5. **Commit the ledger to git LFS.** Commit the aggregated per-model Parquet files
-   (`output/*.parquet`) and the generated JSON ranking files in
-   `output/figures/leaderboard/`. Since the output repository is separate from the
-   main repository, **push to both**. This serves as a public ledger and allows
-   traceability.
-6. **Open a pull request** to the ScoringBench repository for review;
-   contributions that meet standards will be merged.
-7. **Leaderboard updates automatically.** Upon merge, https://scoringbench.com
-   will display the updated leaderboard; the data is also available in the
-   repository.
+   This writes the aggregated `<output_dir>/<model_name>.parquet` and the JSON ranking files in
+   `<output_dir>/figures/leaderboard/`. It must run before any results are committed.
+2. `submit-model` opens the two pull requests with the GitHub CLI: the wrapper on ScoringBench and
+   the results on ScoringBenchOutput. The wrapper PR never bumps the `output` submodule; maintainers
+   do that after the merge. Never commit the `raw/` folders; the output repository ignores them.
 
-Reproducibility checklist to include in the PR description:
-- the exact `model_name` (unique + version-stamped) and the library version,
-- the wrapper file and the `MODELS` entry,
-- the command(s) used and the seed/sample-size settings,
-- confirmation that no existing `model_name`/results were overwritten.
+Offer `run-model` once the smoke test passes.
 
 ---
 
@@ -248,8 +236,8 @@ Reproducibility checklist to include in the PR description:
 Summarize what was created/edited:
 - the new wrapper module and which of the three ways it uses,
 - the registration edits in `__init__.py` and `scoringbench/univariate/models.py`,
-- the integration-test entry added under `tests/wrapper`,
+- the integration-test entry added under `tests/univariate/wrapper`,
 - the chosen `model_name` (and why it is unique + version-stamped),
 - the dependency added to `requirements_models.txt`,
 - any TODOs left for the user (e.g. implement `predict_distribution` if the API
-  was unclear, run on GPU, tune hyperparameters, then run the Step 9 workflow).
+  was unclear, run on GPU, tune hyperparameters, then continue with `run-model`).
