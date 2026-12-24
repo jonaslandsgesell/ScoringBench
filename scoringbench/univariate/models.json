@@ -646,5 +646,14 @@
       "huggingface": "https://huggingface.co/kingofabs/tabpoint/tree/a1086a03f8cad284b420938a80de3176525696c0",
       "github": "https://github.com/rgklab/tabpoint/tree/0ab71ce7f48577a61bcae3d442f219480f7d26d3"
     }
+  },
+  {
+    "model_name": "thinkcat_small",
+    "organization": "Thinkcat Labs",
+    "links": {
+      "paper": null,
+      "huggingface": "https://huggingface.co/Thinkcat-Labs/Thinkcat/tree/4c3453c7486e9428a4e7a8ab4f9db71c59a2a890",
+      "github": "https://github.com/Thinkcat-Labs/Thinkcat/tree/v1.0.2"
+    }
   }
 ]
