@@ -52,15 +52,15 @@ SamplerFactory = Callable[[], object]
 
 def chain_orders(d: int, n_orders: int, seed: int,
                  order: list[int] | None = None) -> list[np.ndarray]:
-    """Seeded chain permutations of the chained wrapper (identity first).
+    """Seeded random chain permutations of the chained wrapper.
 
     ``order`` pins a single explicit permutation.
     """
     if order is not None:
         return [np.asarray(order, dtype=int)]
-    orders = [np.arange(d)]                             # identity: stable anchor
+    orders: list[np.ndarray] = []
     perm_rng = np.random.default_rng(int(seed) + 202)
-    seen = {tuple(orders[0].tolist())}
+    seen: set[tuple[int, ...]] = set()
     # Draw distinct permutations where feasible; fall back to duplicates
     # only when d is too small to supply n_orders unique orders.
     attempts = 0
@@ -412,7 +412,7 @@ class ChainedMultiOutputWrapper(_ComposedMultiOutputWrapper):
         self._chains: list[list] = []
 
     def _build_orders(self) -> list[np.ndarray]:
-        """Seeded chain permutations (identity first for reproducible baseline)."""
+        """Seeded random chain permutations."""
         return chain_orders(self._d, self._n_orders, self._seed, order=self._order)
 
     def _fit_dims(self, X, Y):
