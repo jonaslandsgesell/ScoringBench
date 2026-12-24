@@ -158,6 +158,13 @@ def _make_tabsil():
     return TabSilWrapper(device=_cuda_or_cpu())
 
 
+def _make_thinkcat_small():
+    """Thinkcat-Small (thinkcat 1.0.2, pinned Hub weights) — 2 members for fast CI."""
+    pytest.importorskip("thinkcat")
+    from scoringbench.univariate.wrappers.thinkcat import ThinkcatSmallWrapper
+    return ThinkcatSmallWrapper(n_estimators=2, device=_cuda_or_cpu())
+
+
 def _make_kumo_tabular_small():
     """KumoTabular (NVIDIA/SDM) — size="small" in-context 999-quantile head.
 
@@ -452,6 +459,7 @@ MODEL_FACTORIES = [
     pytest.param(("LightPFNWrapper",          _make_lightpfn),     id="LightPFNWrapper"),
     pytest.param(("CausalPFNWrapper",         _make_causalpfn),    id="CausalPFNWrapper"),
     pytest.param(("TabSilWrapper",            _make_tabsil),       id="TabSilWrapper"),
+    pytest.param(("ThinkcatSmallWrapper",     _make_thinkcat_small), id="ThinkcatSmallWrapper"),
     pytest.param(("KumoTabularSmallWrapper",  _make_kumo_tabular_small), id="KumoTabularSmallWrapper"),
     pytest.param(("TabLDMWrapper",            _make_tabldm),       id="TabLDMWrapper"),
     pytest.param(("TabLDMv2Wrapper",         _make_tabldm_v2),   id="TabLDMv2Wrapper"),

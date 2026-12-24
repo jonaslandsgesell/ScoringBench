@@ -70,6 +70,7 @@ from .wrappers import (
     CausalPFNWrapper,
     ZitraTabWrapper,
     TabSilWrapper,
+    ThinkcatSmallWrapper,
     resolve_mitra2_checkpoint,
 )
 from .wrappers.cde_wrapper import CDE_PRESETS
@@ -393,4 +394,6 @@ MODELS = {
     "zitra_tab_3_5": lambda: ZitraTabWrapper(preset="frontier"),
     # TabSil 1.5 weights (Hub commit of tag v1.5) with tabsil 0.2.2, default inference (8 members).
     "tabsil_v1_5": lambda: TabSilWrapper(),
+    # Thinkcat-Small (thinkcat 1.0.2, Hub commit of tag v1.0.0), default inference (16 members, 999 quantiles).
+    "thinkcat_small": lambda: ThinkcatSmallWrapper(),
 }

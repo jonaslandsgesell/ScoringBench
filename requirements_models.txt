@@ -39,6 +39,7 @@ tabsil==0.2.2  # TabSil 1.5 (tabsil_v1_5); weights from the Hugging Face Hub
 # TabPOINT (tabpoint), pinned to the submitted commit; the `fast` extra installs FlashAttention-4
 # (flash-attn-4, a pre-release), which the wrapper requires on a GPU. Gated weights on the Hugging Face Hub.
 tabpoint[fast] @ git+https://github.com/rgklab/tabpoint.git@0ab71ce7f48577a61bcae3d442f219480f7d26d3
+thinkcat==1.0.2  # Thinkcat-Small (thinkcat_small); weights from Thinkcat-Labs/Thinkcat@v1.0.0
 #limix @ git+https://github.com/limix-ldm-ai/LimiX.git@main
 #mitra-finetune @ git+https://github.com/autogluon/mitra-finetune.git@main
 #xiaomi-tabldm @ git+https://github.com/xiaomi-research/xiaomi-tabldm.git
