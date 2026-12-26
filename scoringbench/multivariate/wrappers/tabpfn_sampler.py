@@ -14,11 +14,17 @@ law that disagrees with the PCHIP ``cdf``/``quantile``).
 
 from __future__ import annotations
 
+import os
 import sys
 
 import numpy as np
 
 from .base_sampler import BaseSampler
+
+# Chained and copula wrappers fit one sampler per target and chain step. Without this,
+# TabPFN rebuilds its network from the checkpoint at every fit. Fits then share one network by
+# reference, so fine-tuning one of them in this process would change all of them.
+os.environ.setdefault("TABPFN_MODEL_CACHE_SIZE", "1")
 
 _TABPFN_MODULES_PURGED = False
 

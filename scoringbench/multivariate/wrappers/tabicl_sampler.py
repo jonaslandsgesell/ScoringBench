@@ -24,6 +24,20 @@ _local_tabicl = _repo_root / "tabicl" / "src"
 if _local_tabicl.exists() and str(_local_tabicl) not in sys.path:
     sys.path.insert(0, str(_local_tabicl))
 
+_LOADED_MODELS: dict[str, dict] = {}
+
+
+def _load_shared(model, key: str) -> None:
+    """Load ``model``'s checkpoint once per ``key``; later calls reuse the same network.
+
+    TabICL otherwise reads its checkpoint at every fit. Sharing by reference is safe
+    without a KV cache, because predict then leaves the network unchanged.
+    """
+    if key not in _LOADED_MODELS:
+        type(model)._load_model(model)
+        _LOADED_MODELS[key] = {a: getattr(model, a) for a in ("model_", "model_path_", "model_config_")}
+    vars(model).update(_LOADED_MODELS[key])
+
 
 class TabICLSampler(BaseSampler):
     """Conditional sampler over TabICL's predictive quantile function."""
@@ -43,6 +57,9 @@ class TabICLSampler(BaseSampler):
         from tabicl import TabICLRegressor
 
         self._model = TabICLRegressor(**kwargs)
+        if not kwargs.get("kv_cache"):
+            key = repr(sorted(kwargs.items()))
+            self._model._load_model = lambda: _load_shared(self._model, key)
         self._alphas = (
             np.asarray(alphas, dtype=np.float64)
             if alphas is not None
