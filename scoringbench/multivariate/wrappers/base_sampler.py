@@ -159,8 +159,8 @@ class BaseSampler:
         grid = self._shared_grid_cdf(X)
         if grid is not None:
             grid_edges, grid_cdf = grid
-            edges = torch.as_tensor(np.asarray(grid_edges), dtype=dtype, device=device)
-            cdf = torch.as_tensor(np.asarray(grid_cdf), dtype=dtype, device=device)
+            edges = torch.as_tensor(grid_edges, dtype=dtype, device=device)
+            cdf = torch.as_tensor(grid_cdf, dtype=dtype, device=device)
             if edges.ndim == 1:                   # (K,) shared -> (n_test, K)
                 edges = edges.unsqueeze(0).expand(cdf.shape[0], -1).contiguous()
             cdf = self._sanitize_cdf(cdf)

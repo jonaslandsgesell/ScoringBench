@@ -28,6 +28,9 @@ os.environ.setdefault("TABPFN_MODEL_CACHE_SIZE", "1")
 
 _TABPFN_MODULES_PURGED = False
 
+# Largest cached bar-mass tensor: 256 MiB holds 13,000 test rows of 5,000 bars in float32.
+_BARS_CACHE_MAX_BYTES = 256 * 2**20
+
 
 class TabPFNSampler(BaseSampler):
     """Conditional sampler over TabPFN's native bar distribution."""
@@ -99,9 +102,10 @@ class TabPFNSampler(BaseSampler):
     def _predictive_bars(self, X):
         """Return ``(edges (n_bins+1,), probas (n_test, n_bins))`` for the bar dist.
 
+        Both are tensors on TabPFN's device (float64 edges, float32 masses).
         Memoised on a single-entry cache keyed on the content of ``X`` so
         repeated calls on the same feature matrix reuse the TabPFN forward pass
-        (the dominant CPU cost).
+        (the dominant cost).
         """
         import torch
 
@@ -110,23 +114,24 @@ class TabPFNSampler(BaseSampler):
             return self._bars_cache[1]
 
         with torch.no_grad():
-            pred_full = self._model.predict(X, output_type="full")
-        logits = pred_full["logits"]
-        if not isinstance(logits, torch.Tensor):
-            logits = torch.as_tensor(logits)
-        probas = torch.softmax(logits.float(), dim=-1).cpu().numpy()   # (n_test, n_bins)
-        edges = pred_full["criterion"].borders.cpu().numpy().astype(np.float64)
+            # quantiles=[]: skip the default quantile decodes, which are not read.
+            pred_full = self._model.predict(X, output_type="full", quantiles=[])
+        probas = torch.softmax(torch.as_tensor(pred_full["logits"]).float(), dim=-1)  # (n_test, n_bins)
+        edges = pred_full["criterion"].borders.to(probas.device, torch.float64)
         # Normalise per-row masses (softmax already sums to 1, but guard).
-        totals = probas.sum(axis=1, keepdims=True)
-        probas = np.where(totals > 0, probas / np.where(totals > 0, totals, 1.0),
-                          1.0 / probas.shape[1])
-        result = (edges, probas.astype(np.float64))
-        self._bars_cache = (key, result)         # bounded to one entry
+        totals = probas.sum(dim=1, keepdim=True)
+        probas = torch.where(totals > 0, probas / torch.where(totals > 0, totals, 1.0),
+                             1.0 / probas.shape[1])
+        result = (edges, probas)
+        # The cached masses stay on the GPU, one entry per sampler. The chained sampler's
+        # replicated rows are never asked twice, and a d=10 chain holds 30 samplers.
+        if probas.numel() * probas.element_size() <= _BARS_CACHE_MAX_BYTES:
+            self._bars_cache = (key, result)     # bounded to one entry
         return result
 
     # -- CDF grid for the base class (values vs cumulative prob) ---------
     def _row_cdf_grid(self, X):
-        edges, probas = self._predictive_bars(X)          # edges: (n_bins+1,)
+        edges, probas = (t.cpu().numpy().astype(np.float64) for t in self._predictive_bars(X))
         cum = np.cumsum(probas, axis=1)                   # (n_test, n_bins)
         n_test = cum.shape[0]
         # CDF nodes on the bar grid: 0 at the left border, cumulative mass at
@@ -148,17 +153,16 @@ class TabPFNSampler(BaseSampler):
         piecewise-linear ``torch.searchsorted`` interpolation on GPU instead of
         a per-row Python loop — the dominant cost when sampling ``n_test * m``
         replicated rows.  Piecewise-linear inversion is the exact inverse of
-        TabPFN's piecewise-linear bar CDF.
+        TabPFN's piecewise-linear bar CDF.  Both are float64 tensors on
+        TabPFN's device, so the grid never goes to the CPU and back.
         """
+        import torch
+
         edges, probas = self._predictive_bars(X)          # edges: (n_bins+1,)
-        cum = np.cumsum(probas, axis=1)                   # (n_test, n_bins)
-        cdf = np.concatenate(
-            [np.zeros((cum.shape[0], 1), dtype=np.float64), cum], axis=1
-        )
-        cdf = np.clip(cdf, 0.0, 1.0)
-        cdf[:, -1] = 1.0
-        cdf = np.maximum.accumulate(cdf, axis=1)
-        return edges.astype(np.float64), cdf
+        cdf = probas.new_zeros((probas.shape[0], probas.shape[1] + 1), dtype=torch.float64)
+        cdf[:, 1:] = torch.cumsum(probas, dim=1, dtype=torch.float64)
+        # Clipping, the pinned ends and the running maximum are _sanitize_cdf's.
+        return edges, cdf
 
     # NOTE: cdf (the PIT), quantile and sample are all inherited from
     # BaseSampler and share one batched piecewise-linear interpolation over the
