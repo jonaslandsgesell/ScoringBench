@@ -291,7 +291,7 @@
     "model_name": "kumo_tabular_small",
     "organization": "NVIDIA",
     "links": {
-      "paper": null,
+      "paper": "https://arxiv.org/abs/2611.23001",
       "huggingface": "https://huggingface.co/nvidia/Kumo-Tabular",
       "github": "https://github.com/NVIDIA/structured-data-models"
     }
@@ -300,7 +300,7 @@
     "model_name": "kumo_tabular_medium",
     "organization": "NVIDIA",
     "links": {
-      "paper": null,
+      "paper": "https://arxiv.org/abs/2611.23001",
       "huggingface": "https://huggingface.co/nvidia/Kumo-Tabular",
       "github": "https://github.com/NVIDIA/structured-data-models"
     }
@@ -309,7 +309,7 @@
     "model_name": "kumo_tabular_large",
     "organization": "NVIDIA",
     "links": {
-      "paper": null,
+      "paper": "https://arxiv.org/abs/2611.23001",
       "huggingface": "https://huggingface.co/nvidia/Kumo-Tabular",
       "github": "https://github.com/NVIDIA/structured-data-models"
     }
@@ -351,6 +351,15 @@
     }
   },
   {
+    "model_name": "exaonetabular_v1_5",
+    "organization": "LG AI Research",
+    "links": {
+      "paper": "https://arxiv.org/abs/2608.25774",
+      "huggingface": "https://huggingface.co/LG-AI-Research/EXAONE-Tabular",
+      "github": "https://github.com/LGAI-Research/EXAONE-Tabular/tree/v1.5"
+    }
+  },
+  {
     "model_name": "limix2",
     "organization": "Stable AI",
     "links": {
@@ -382,7 +391,7 @@
     "organization": null,
     "links": {
       "paper": "https://proceedings.mlr.press/v179/bostrom22a.html",
-      "huggingface": null,
+      "huggingface": "https://huggingface.co/jingang/TabICL",
       "github": "https://github.com/henrikbostrom/crepes"
     }
   },
@@ -391,7 +400,7 @@
     "organization": null,
     "links": {
       "paper": "https://proceedings.mlr.press/v179/bostrom22a.html",
-      "huggingface": null,
+      "huggingface": "https://huggingface.co/jingang/TabICL",
       "github": "https://github.com/henrikbostrom/crepes"
     }
   },
@@ -615,7 +624,7 @@
     "model_name": "tabpfn_v4_api",
     "organization": "Prior Labs",
     "links": {
-      "paper": null,
+      "paper": "https://priorlabs.ai/technical-reports/tabpfn-4-preview",
       "huggingface": null,
       "github": "https://github.com/PriorLabs/tabpfn-client"
     }
@@ -624,7 +633,7 @@
     "model_name": "tabpfn_v4_api_thinking_medium",
     "organization": "Prior Labs",
     "links": {
-      "paper": null,
+      "paper": "https://priorlabs.ai/technical-reports/tabpfn-4-preview",
       "huggingface": null,
       "github": "https://github.com/PriorLabs/tabpfn-client"
     }
@@ -654,6 +663,24 @@
       "paper": null,
       "huggingface": "https://huggingface.co/Thinkcat-Labs/Thinkcat/tree/4c3453c7486e9428a4e7a8ab4f9db71c59a2a890",
       "github": "https://github.com/Thinkcat-Labs/Thinkcat/tree/v1.0.2"
+    }
+  },
+  {
+    "model_name": "lightpfn_v1_5_1",
+    "organization": "Giorgio Ottoboni",
+    "links": {
+      "paper": "https://github.com/GioOtto/LightPFN/blob/main/paper/LightPFN15_report.pdf",
+      "huggingface": "https://huggingface.co/ueuegio/LightPFN",
+      "github": "https://github.com/GioOtto/LightPFN"
+    }
+  },
+  {
+    "model_name": "causalpfn_v0_1_5",
+    "organization": "Layer 6 AI / University of Toronto",
+    "links": {
+      "paper": "https://arxiv.org/abs/2506.07918",
+      "huggingface": "https://huggingface.co/vdblm/causalpfn",
+      "github": "https://github.com/vdblm/CausalPFN"
     }
   }
 ]
