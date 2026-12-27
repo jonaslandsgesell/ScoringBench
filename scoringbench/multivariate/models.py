@@ -28,10 +28,24 @@ Direct multivariate models
   MMD-split forest on the joint target block and draws via the per-row leaf
   weights (weighted bootstrap of the training targets).  Also a single
   ``drforest`` entry, no composition variants.
+* **engression_v1_1** — :class:`EngressionMultiOutputWrapper`: a *native* multivariate
+  sampler (``engression`` 1.1), one noise-driven network that outputs the joint target
+  vector and is trained with the energy score.
 * **sls_tabicl** — :class:`SLSMultiOutputWrapper`: a *native* multivariate
   sampler induced by Super-Level-Set regression (Braun, Jordan & Bach 2026):
   a volume-minimising flow-based Mahalanobis frontier, sampled uniformly on its
   level-set shells with the shell law learned by TabICL.
+* **ngboost_mvn_v0_7** — :class:`NGBoostMVNMultiOutputWrapper`: a *native*
+  multivariate sampler (NGBoost 0.7 with a multivariate-normal output) that
+  boosts the mean and the Cholesky factor of the precision matrix jointly.
+* **dspp_gpytorch_v1** — :class:`DSPPMultiOutputWrapper`: a *native* multivariate
+  sampler (multitask Deep Sigma Point Process, ``gpytorch``): a two-layer
+  variational GP whose predictive law is a Gaussian mixture over quadrature
+  sites shared by all targets.
+* **vine_pyvinecopulib_v1_0** — :class:`VineMultiOutputWrapper`: a *native*
+  multivariate sampler that fits one nonparametric vine copula on ``[Y, X]`` and
+  draws training targets with weights ``c(u_y, u_x) / c(u_y)``.  Unlike
+  *copula*, it uses no conditional marginal models.
 
 Base samplers
 -------------
@@ -54,11 +68,15 @@ from .wrappers import (
     ChainedMultiOutputWrapper,
     CopulaMultiOutputWrapper,
     DRForestMultiOutputWrapper,
+    EngressionMultiOutputWrapper,
+    DSPPMultiOutputWrapper,
     ForestDiffusionMultiOutputWrapper,
     IndependentMultiOutputWrapper,
+    NGBoostMVNMultiOutputWrapper,
     SLSMultiOutputWrapper,
     TabICLSampler,
     TabPFNSampler,
+    VineMultiOutputWrapper,
 )
 
 # ---------------------------------------------------------------------------
@@ -155,6 +173,13 @@ def _drforest() -> DRForestMultiOutputWrapper:
     )
 
 
+def _engression_v1_1() -> EngressionMultiOutputWrapper:
+    return EngressionMultiOutputWrapper(
+        n_draws=int(cfg.N_DRAWS),
+        random_state=int(cfg.SEED),
+    )
+
+
 def _sls_tabicl() -> SLSMultiOutputWrapper:
     # Native multivariate sampler induced by Super-Level-Set regression
     # (flow-based Mahalanobis frontier, tau = 0.9): uniform on each level-set
@@ -163,6 +188,27 @@ def _sls_tabicl() -> SLSMultiOutputWrapper:
     return SLSMultiOutputWrapper(
         tau=0.9,
         score_sampler_factory=_tabicl_sampler,
+        n_draws=int(cfg.N_DRAWS),
+        random_state=int(cfg.SEED),
+    )
+
+
+def _ngboost_mvn() -> NGBoostMVNMultiOutputWrapper:
+    return NGBoostMVNMultiOutputWrapper(
+        n_draws=int(cfg.N_DRAWS),
+        random_state=int(cfg.SEED),
+    )
+
+
+def _dspp_gpytorch_v1() -> DSPPMultiOutputWrapper:
+    return DSPPMultiOutputWrapper(
+        n_draws=int(cfg.N_DRAWS),
+        random_state=int(cfg.SEED),
+    )
+
+
+def _vine() -> VineMultiOutputWrapper:
+    return VineMultiOutputWrapper(
         n_draws=int(cfg.N_DRAWS),
         random_state=int(cfg.SEED),
     )
@@ -178,4 +224,8 @@ for _base_name, _base_factory in BASE_SAMPLERS.items():
 # Direct multivariate samplers (no composition strategy applied).
 MODELS["forest_diffusion"] = _forest_diffusion
 MODELS["drforest"] = _drforest
+MODELS["engression_v1_1"] = _engression_v1_1
 MODELS["sls_tabicl"] = _sls_tabicl
+MODELS["ngboost_mvn_v0_7"] = _ngboost_mvn
+MODELS["dspp_gpytorch_v1"] = _dspp_gpytorch_v1
+MODELS["vine_pyvinecopulib_v1_0"] = _vine

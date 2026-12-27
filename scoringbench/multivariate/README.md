@@ -21,6 +21,8 @@ samplers, one **native** multivariate sampler models the whole `d`-dim target
 block directly (single registry entry, no composition variants):
 
 - **`forest_diffusion`** — Forest-Diffusion / Forest-Flow joint diffusion.
+- **`engression_v1_1`** — Engression, a noise-driven network for the joint target,
+  trained with the energy score. The benchmark also reports the energy score.
 - **`sls_tabicl`** — a sampler induced by Super-Level-Set regression (Braun,
   Jordan & Bach 2026, arXiv:2605.06210; re-implemented, flow-based Mahalanobis
   frontier, `K = 1`, `τ = 0.9`). SLS learns one minimum-volume region; to turn
@@ -28,6 +30,16 @@ block directly (single registry entry, no composition variants):
   cake): the score `log G | x` is learned by TabICL on a held-out split and
   draws are uniform on each level-set shell (an exact ellipsoid in the
   volume-preserving flow's latent space, mapped back through the flow).
+- **`ngboost_mvn_v0_7`** — NGBoost with a multivariate-normal output: boosted trees
+  predict the mean and the Cholesky factor of the precision per row, so the
+  covariance varies with `x`. It fits `d(d+3)/2` trees per boosting round.
+- **`dspp_gpytorch_v1`** — a multitask Deep Sigma Point Process (Jankowiak,
+  Pleiss & Gardner 2020, arXiv:2002.09112; GPyTorch). A two-layer variational GP
+  whose predictive law is a mixture of 8 Gaussians; the mixture component is
+  shared by all targets, which carries the dependence.
+- **`vine_pyvinecopulib_v1_0`** — one nonparametric vine copula on `[Y, X]`
+  (`pyvinecopulib`), with `Y` as a self-contained sub-vine. Draws are training
+  targets, resampled with weights `c(u_y, u_x) / c(u_y)`.
 
 ### Conditional CRPS (cCRPS) — chained and independent models
 
@@ -63,7 +75,9 @@ identity plus `CHAINED_N_ORDERS - 1` permutations):
 
 It is **not** implemented for the copula wrapper, whose conditionals along most
 chain orders have no closed form, nor for the native joint samplers
-(`forest_diffusion`, `drforest`, `sls_tabicl`), which expose no conditional law
+(`forest_diffusion`, `drforest`, `sls_tabicl`,
+`engression_v1_1`, `ngboost_mvn_v0_7`, `dspp_gpytorch_v1`,
+`vine_pyvinecopulib_v1_0`), which expose no conditional law
 given observed targets. The leaderboard ranks `conditional_crps` over `chained` +
 `independent`; the other models simply omit the column.
 

@@ -99,12 +99,48 @@
     }
   },
   {
+    "model_name": "engression_v1_1",
+    "organization": "University of Washington / ETH Zurich",
+    "links": {
+      "paper": "https://arxiv.org/abs/2307.00835",
+      "huggingface": null,
+      "github": "https://github.com/xwshen51/engression"
+    }
+  },
+  {
     "model_name": "sls_tabicl",
     "organization": "Inria / UC Berkeley",
     "links": {
       "paper": "https://arxiv.org/abs/2605.06210",
       "huggingface": null,
       "github": "https://github.com/ElSacho/super_level_sets_regression"
+    }
+  },
+  {
+    "model_name": "ngboost_mvn_v0_7",
+    "organization": "Stanford ML Group",
+    "links": {
+      "paper": "https://arxiv.org/abs/2106.03823",
+      "huggingface": null,
+      "github": "https://github.com/stanfordmlgroup/ngboost"
+    }
+  },
+  {
+    "model_name": "dspp_gpytorch_v1",
+    "organization": "GPyTorch",
+    "links": {
+      "paper": "https://arxiv.org/abs/2002.09112",
+      "huggingface": null,
+      "github": "https://github.com/cornellius-gp/gpytorch"
+    }
+  },
+  {
+    "model_name": "vine_pyvinecopulib_v1_0",
+    "organization": "Thibault Vatter / Thomas Nagler",
+    "links": {
+      "paper": "https://arxiv.org/abs/1801.10576",
+      "huggingface": null,
+      "github": "https://github.com/vinecopulib/pyvinecopulib"
     }
   }
 ]

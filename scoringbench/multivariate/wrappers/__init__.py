@@ -24,11 +24,15 @@ from .baselines import (
 )
 from .causilo_sampler import CausiloSampler
 from .drforest_sampler import DRForestMultiOutputWrapper
+from .engression_sampler import EngressionMultiOutputWrapper
+from .dspp_sampler import DSPPMultiOutputWrapper
 from .forest_diffusion_sampler import ForestDiffusionMultiOutputWrapper
+from .ngboost_mvn_sampler import NGBoostMVNMultiOutputWrapper
 from .sample_based import SampleBasedWrapper
 from .sls_sampler import SLSMultiOutputWrapper
 from .tabicl_sampler import TabICLSampler
 from .tabpfn_sampler import TabPFNSampler
+from .vine_sampler import VineMultiOutputWrapper
 
 __all__ = [
     "MultivariateWrapper",
@@ -44,7 +48,11 @@ __all__ = [
     "ChainedMultiOutputWrapper",
     "ForestDiffusionMultiOutputWrapper",
     "DRForestMultiOutputWrapper",
+    "EngressionMultiOutputWrapper",
     "SLSMultiOutputWrapper",
+    "NGBoostMVNMultiOutputWrapper",
+    "DSPPMultiOutputWrapper",
+    "VineMultiOutputWrapper",
     "as_2d_features",
     "as_2d_targets",
 ]

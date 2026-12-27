@@ -16,12 +16,15 @@ causilo==1.0.1
 pytabkit
 crepes
 xgboostlss
-ngboost>=0.5.0
+ngboost>=0.7.1
 nflows>=0.14
 pymc>=5.0
 pymc-bart>=0.11.0
 ForestDiffusion>=1.0.6  # XGBoost-based tabular diffusion/flow generative model (conditional gen via X_covs)
 drforest>=0.2.0  # Distributional Random Forest (MMD-split, Rust core); native multivariate sampler via leaf weights
+engression>=1.1.0,<1.2  # neural generator trained with the energy score; native multivariate sampler
+gpytorch>=1.15.2  # multitask Deep Sigma Point Process; native multivariate sampler
+pyvinecopulib>=1.0.1  # vine copula on [Y, X]; native multivariate sampler via copula weights
 flexcode>=0.2.3
 condensite>=0.1.1  # pulls in lightgbm
 cde>=1.0.1

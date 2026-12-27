@@ -25,6 +25,7 @@ from scoringbench.multivariate.wrappers import (
     CopulaMultiOutputWrapper,
     IndependentMultiOutputWrapper,
     SLSMultiOutputWrapper,
+    VineMultiOutputWrapper,
 )
 
 SEED = 0
@@ -115,11 +116,41 @@ def _forest_diffusion():
         n_jobs=-1, n_draws=N_DRAWS, sample_chunk=N_DRAWS, random_state=SEED)
 
 
+def _engression():
+    pytest.importorskip("engression")
+    from scoringbench.multivariate.wrappers import EngressionMultiOutputWrapper
+
+    return EngressionMultiOutputWrapper(n_draws=N_DRAWS, random_state=SEED, device="cpu")
+
+
+def _ngboost_mvn():
+    pytest.importorskip("ngboost")
+    from scoringbench.multivariate.wrappers import NGBoostMVNMultiOutputWrapper
+
+    return NGBoostMVNMultiOutputWrapper(n_draws=N_DRAWS, random_state=SEED)
+
+
+def _dspp():
+    pytest.importorskip("gpytorch")
+    from scoringbench.multivariate.wrappers import DSPPMultiOutputWrapper
+
+    return DSPPMultiOutputWrapper(n_draws=N_DRAWS, random_state=SEED, device="cpu")
+
+
+def _vine():
+    pytest.importorskip("pyvinecopulib")
+    return VineMultiOutputWrapper(n_draws=N_DRAWS, random_state=SEED)
+
+
 COMPOSED = {
     "copula": lambda: CopulaMultiOutputWrapper(_GaussGridSampler, n_draws=N_DRAWS, seed=SEED),
     "chained": lambda: ChainedMultiOutputWrapper(_GaussGridSampler, n_draws=N_DRAWS, seed=SEED),
 }
-NATIVE = {"sls": _sls, "drforest": _drforest, "forest_diffusion": _forest_diffusion}
+NATIVE = {"sls": _sls, "drforest": _drforest, "forest_diffusion": _forest_diffusion,
+          "engression": _engression,
+          "ngboost_mvn": _ngboost_mvn,
+          "dspp": _dspp,
+          "vine": _vine}
 
 
 @pytest.fixture(scope="module")
