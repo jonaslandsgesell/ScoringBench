@@ -3,6 +3,7 @@ import pytest
 
 from autorank_leaderboard import (
     COVERAGE_LEVELS,
+    _require_dataset_domains,
     _with_amce,
     load_metric_long_format,
     load_metric_matrix,
@@ -167,3 +168,14 @@ def test_main_renames_coverage_outputs_but_reads_raw_columns(tmp_path, monkeypat
     assert not list(dest.glob("*_amce.*"))
     for path, content in before.items():
         assert path.read_bytes() == content
+
+
+def test_ranking_rejects_datasets_without_a_domain(tmp_path):
+    root = tmp_path / "output_multivariate_scoringbench_d2_n3000"
+    root.mkdir()
+    pd.DataFrame({"dataset": ["mulan_enb_d2"]}).to_parquet(root / "model.parquet")
+    _require_dataset_domains(root)
+
+    pd.DataFrame({"dataset": ["mulan_enb_d2", "new_dataset_d2"]}).to_parquet(root / "model.parquet")
+    with pytest.raises(ValueError, match="No domain for new_dataset"):
+        _require_dataset_domains(root)
