@@ -112,7 +112,7 @@
       "summary": "Control of the ailerons of an F16 aircraft"
     },
     "Airlines_DepDelay_10M": {
-      "domain": "Industry & Manufacturing",
+      "domain": "Business & Marketing",
       "automatically_assigned": true,
       "summary": "Departure delays of US flights"
     },
@@ -207,7 +207,7 @@
       "beyondarena_name": "miami_housing"
     },
     "Moneyball": {
-      "domain": "Business & Marketing",
+      "domain": "Social Science",
       "automatically_assigned": true,
       "summary": "Runs scored by baseball teams"
     },
@@ -277,9 +277,9 @@
       "summary": "Mean temperature in Izmir from weather data"
     },
     "Yolanda": {
-      "domain": "Synthetic & Undisclosed",
+      "domain": "Technology & Internet",
       "automatically_assigned": true,
-      "summary": "AutoML challenge data with anonymous features"
+      "summary": "Release year of songs from audio features (Million Song Dataset)"
     },
     "abalone": {
       "domain": "Biology & Life Sciences",
@@ -427,7 +427,7 @@
       "summary": "Earthquake magnitudes"
     },
     "sensory": {
-      "domain": "Biology & Life Sciences",
+      "domain": "Chemistry & Material Science",
       "automatically_assigned": true,
       "summary": "Sensory evaluation of wine from a vineyard experiment"
     },
@@ -457,7 +457,7 @@
       "beyondarena_name": "superconductivity"
     },
     "tecator": {
-      "domain": "Biology & Life Sciences",
+      "domain": "Chemistry & Material Science",
       "automatically_assigned": true,
       "summary": "Fat content of meat from infrared spectra"
     },
@@ -594,7 +594,7 @@
       "summary": "Latency and resources of FPGA designs"
     },
     "htgr_microreactor_quadrant_flux": {
-      "domain": "Industry & Manufacturing",
+      "domain": "Physics & Astronomy",
       "automatically_assigned": true,
       "summary": "Simulated neutron flux in a nuclear microreactor"
     },
@@ -679,7 +679,7 @@
       "summary": "Fatigue loads of a floating wind turbine"
     },
     "nyc_taxi_dropoff": {
-      "domain": "Industry & Manufacturing",
+      "domain": "Social Science",
       "automatically_assigned": true,
       "summary": "Drop-off location of New York taxi rides"
     },
@@ -719,12 +719,12 @@
       "summary": "Metal layers in semiconductor production"
     },
     "pymaise_bison_fuel_performance": {
-      "domain": "Industry & Manufacturing",
+      "domain": "Physics & Astronomy",
       "automatically_assigned": true,
       "summary": "Simulated performance of nuclear fuel"
     },
     "pymaise_neacrp_rod_ejection": {
-      "domain": "Industry & Manufacturing",
+      "domain": "Physics & Astronomy",
       "automatically_assigned": true,
       "summary": "Simulated rod ejection in a nuclear reactor"
     },
@@ -744,7 +744,7 @@
       "summary": "Brightness and redshift of galaxies"
     },
     "sensaifood_grainit_cereal_nir": {
-      "domain": "Biology & Life Sciences",
+      "domain": "Chemistry & Material Science",
       "automatically_assigned": true,
       "summary": "Protein and moisture of cereal grain from spectra"
     },
@@ -779,7 +779,7 @@
       "summary": "Design objectives of a simulated building"
     },
     "uci_porto_taxi_destination": {
-      "domain": "Industry & Manufacturing",
+      "domain": "Social Science",
       "automatically_assigned": true,
       "summary": "Destination of taxi trips in Porto"
     },
