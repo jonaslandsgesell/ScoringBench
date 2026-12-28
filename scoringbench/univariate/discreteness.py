@@ -60,7 +60,6 @@ import numpy as np
 MIN_UNIQUE = 20            # n_unique <= this -> discrete (few-support / ordinal)
 ECF_TOL = 1e-2             # lattice confirmed if ecf_peak >= 1 - ECF_TOL
 LATTICE_UNIQUE_RATIO = 0.10  # lattice branch also needs frac_unique <= this
-LATTICE_MAX_UNIQUE = 100   # lattice branch requires k <= this (fine grids with k > 100 are continuous)
 ATOM_MASS_MAX = 0.10       # a single value holding >= this share of mass -> discrete
 
 # ---------------------------------------------------------------------------
@@ -154,7 +153,7 @@ def target_discreteness(
     min_unique: int = MIN_UNIQUE,
     ecf_tol: float = ECF_TOL,
     lattice_unique_ratio: float = LATTICE_UNIQUE_RATIO,
-    lattice_max_unique: int = LATTICE_MAX_UNIQUE,
+    lattice_max_unique: int | None = None,
     atom_mass_max: float = ATOM_MASS_MAX,
 ) -> dict:
     """Decide whether target ``y`` is discrete (density rules should be skipped).
@@ -167,6 +166,9 @@ def target_discreteness(
         The FULL target column (not a fold subsample).  NaNs are dropped.
     name : str, optional
         Dataset name, used only to consult ``DISCRETE_OVERRIDES``.
+    lattice_max_unique : int, optional
+        Treat lattices with more unique values than this as continuous.  For
+        target screening only: a fine lattice still has no density to score.
 
     Returns
     -------
@@ -214,7 +216,9 @@ def target_discreteness(
 
         if k <= min_unique:
             rule = "few_unique"
-        elif ecf_peak >= 1.0 - ecf_tol and frac_unique <= lattice_unique_ratio and k <= lattice_max_unique:
+        elif ecf_peak >= 1.0 - ecf_tol and frac_unique <= lattice_unique_ratio and (
+            lattice_max_unique is None or k <= lattice_max_unique
+        ):
             rule = "lattice"
         elif max_atom >= atom_mass_max:
             rule = "atom_mass"

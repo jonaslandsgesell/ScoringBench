@@ -81,6 +81,16 @@ def test_integer_lattice_many_levels():
     assert out["span"] == pytest.approx(1.0, rel=1e-3)
 
 
+def test_integer_count_with_wide_range():
+    """A count stays discrete however many distinct values it takes."""
+    rng = np.random.default_rng(9)
+    y = rng.poisson(1000, size=20000).astype(float)
+    out = target_discreteness(y)
+    assert out["n_unique"] > 100
+    assert out["is_discrete"] is True
+    assert out["rule"] == "lattice"
+
+
 def test_non_integer_lattice():
     """A lattice with a non-integer span (multiples of 0.37) is still caught."""
     rng = np.random.default_rng(5)

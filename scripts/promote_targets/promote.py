@@ -64,7 +64,7 @@ _HERE = Path(__file__).resolve()
 sys.path[:0] = [str(_HERE.parents[2]), str(_HERE.parents[1])]  # repo root, scripts/
 
 from promote_targets.ci_screen import ALPHA, curation_split, distance_correlation  # noqa: E402
-from promote_targets.screening import screen_dataset  # noqa: E402
+from promote_targets.screening import LATTICE_MAX_UNIQUE, screen_dataset  # noqa: E402
 from scoringbench.univariate.datasets import load_dataset  # noqa: E402
 from scoringbench.univariate.discreteness import target_discreteness  # noqa: E402
 
@@ -90,7 +90,7 @@ def _numeric_frame(X: pd.DataFrame) -> pd.DataFrame:
 
 def _is_continuous(values: np.ndarray, name: str) -> bool:
     """A column is a usable target iff it is not discrete/lattice (atom-mass ok)."""
-    diag = target_discreteness(values, name=name)
+    diag = target_discreteness(values, name=name, lattice_max_unique=LATTICE_MAX_UNIQUE)
     return not (diag.get("is_discrete") and diag.get("rule") != "atom_mass")
 
 

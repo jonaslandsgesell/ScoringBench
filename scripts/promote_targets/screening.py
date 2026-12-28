@@ -8,6 +8,9 @@ from sklearn.impute import SimpleImputer
 from scoringbench.univariate.discreteness import target_discreteness
 from .ci_screen import EFFECT_MIN, curation_split, leaky_features, screen_kci
 
+# Finely rounded measurements (prices, temperatures) are usable regression targets.
+LATTICE_MAX_UNIQUE = 100
+
 
 def target_audit(targets, name: str | None = None) -> list[dict]:
     """Conservative numeric diagnostics; not a substitute for semantic review."""
@@ -19,7 +22,7 @@ def target_audit(targets, name: str | None = None) -> list[dict]:
         categorical = (bool(raw_categories) or not pd.api.types.is_numeric_dtype(values.dtype)
                        or pd.api.types.is_bool_dtype(values.dtype))
         numeric = pd.to_numeric(values, errors="coerce").to_numpy(dtype=float)
-        result = target_discreteness(numeric, name=name)
+        result = target_discreteness(numeric, name=name, lattice_max_unique=LATTICE_MAX_UNIQUE)
         result = {key: (None if isinstance(value, float) and not np.isfinite(value) else value)
                   for key, value in result.items()}
         result.update(column=str(column), categorical=bool(categorical))
