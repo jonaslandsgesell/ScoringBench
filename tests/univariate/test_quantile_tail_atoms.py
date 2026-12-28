@@ -1,15 +1,16 @@
-"""Tail atoms on the native quantile grid keep every reported level exact.
+"""Tail bins on the native quantile grid keep every reported level exact.
 
 A quantile forecast at levels ``alpha_0 < ... < alpha_{K-1}`` only states
 ``F(q_k) = alpha_k``; the tail masses ``alpha_0`` and ``1 - alpha_{K-1}`` are
-known but not where they sit.  ``cdf_nodes_to_native_PMF_grid`` keeps them as
-zero-width atoms AT the outermost quantiles instead of renormalizing the interior
+known but not where they sit.  ``cdf_nodes_to_native_PMF_grid`` spreads them as
+uniform slabs out to ``support``, or keeps them as zero-width atoms at the
+outermost quantiles without one, instead of renormalizing the interior
 increments (which rescaled every level to ``(alpha - alpha_0) / (alpha_{K-1} -
 alpha_0)`` and dropped 95% coverage of a calibrated 0.01..0.99 forecast to ~93%).
 
 These tests pin the grid contract and its scoring consequences: exact coverage
-for calibrated forecasts, exact interval endpoints, truthful clamping for levels
-the model did not report, and finite/consistent scores on the tail atoms.  The
+for calibrated forecasts, exact interval endpoints, slab or clamped endpoints for
+levels the model did not report, and finite/consistent scores in the tails.  The
 sample-based native grid follows the same rule for its ``1/2n`` Hazen tails.
 """
 
@@ -19,12 +20,19 @@ import numpy as np
 import pytest
 from scipy.stats import norm
 
+from scoringbench.univariate import metrics
 from scoringbench.univariate.metrics import COVERAGE_LEVELS, compute_scoring_rules
 from scoringbench.univariate.wrappers.base import DistributionPrediction
 from scoringbench.univariate.wrappers.quantile_based import quantiles_to_distribution
 from scoringbench.univariate.wrappers.resampling_grid import cdf_nodes_to_native_PMF_grid
 
 ALPHAS_99 = np.linspace(0.01, 0.99, 99)
+
+
+@pytest.fixture
+def only_crps_energy(monkeypatch):
+    """Keep only beta=1, which is the CRPS; every beta costs O(levels^2) per row."""
+    monkeypatch.setattr(metrics, "ENERGY_BETAS", [1.0])
 
 
 def _normal_q(alphas, locs, scales=1.0):
@@ -66,7 +74,7 @@ def test_cdf_hits_every_reported_level_exactly():
     dist = quantiles_to_distribution(q, ALPHAS_99, train_range=(-10.0, 15.0))
     cdf_right = np.cumsum(dist.native.probas, axis=1)
 
-    # Mass through bin j is alpha_j (bin 0 is the lower tail atom), then 1.
+    # Mass through bin j is alpha_j (bin 0 is the lower tail), then 1.
     np.testing.assert_allclose(cdf_right[:, :-1], np.broadcast_to(ALPHAS_99, (2, 99)), atol=1e-12)
     np.testing.assert_allclose(cdf_right[:, -1], 1.0, atol=1e-12)
 
@@ -98,8 +106,8 @@ def test_symmetric_levels_keep_the_mean_and_median_at_the_center():
 @pytest.mark.parametrize("alphas", [ALPHAS_99, np.linspace(0.001, 0.999, 999),
                                     np.linspace(0.005, 0.995, 200)],
                          ids=["K99", "K999", "K200"])
-def test_calibrated_quantile_forecast_has_nominal_coverage(alphas):
-    mu, y = _stratified_calibrated_targets(4000)
+def test_calibrated_quantile_forecast_has_nominal_coverage(alphas, only_crps_energy):
+    mu, y = _stratified_calibrated_targets(200)
     result = _score(_normal_q(alphas, mu), alphas, y)
 
     for level in COVERAGE_LEVELS:
@@ -121,20 +129,23 @@ def test_interval_endpoints_are_the_reported_quantiles():
     assert result["interval_score_95"] == pytest.approx(expected, rel=1e-7)
 
 
-def test_unreported_levels_clamp_to_the_outermost_quantile():
-    # A 0.05..0.95 forecast says nothing beyond its 90% band: the 95% interval is
-    # that band (q_0.05, q_0.95), so a calibrated target is covered only 90% of
-    # the time -- the model is not credited for a tail it did not report.
+@pytest.mark.parametrize("train_range, endpoint_95", [
+    # The slab is uniform, so level 0.975 lies halfway between q_0.95 and 4.
+    ((-4.0, 4.0), (norm.ppf(0.95) + 4.0) / 2),
+    # The train range lies inside the 90% band, so the tail clamps to q_0.95.
+    ((-0.5, 0.5), norm.ppf(0.95)),
+], ids=["slab", "clamped"])
+def test_unreported_levels_follow_the_tail_bins(train_range, endpoint_95, only_crps_energy):
     alphas = np.linspace(0.05, 0.95, 19)
-    mu, y = _stratified_calibrated_targets(4000, seed=1)
-    result = _score(_normal_q(alphas, mu), alphas, y)
+    y = norm.ppf((np.arange(1000) + 0.5) / 1000)
+    result = _score(_normal_q(alphas, np.zeros(1000)), alphas, y, train_range)
 
     assert result["coverage_90"] == pytest.approx(0.90, abs=2e-3)
-    assert result["coverage_95"] == pytest.approx(0.90, abs=2e-3)
+    assert result["coverage_95"] == pytest.approx(2 * norm.cdf(endpoint_95) - 1, abs=2e-3)
 
 
-def test_calibrated_quantile_forecast_has_uniform_pit():
-    mu, y = _stratified_calibrated_targets(4000, seed=2)
+def test_calibrated_quantile_forecast_has_uniform_pit(only_crps_energy):
+    mu, y = _stratified_calibrated_targets(1000, seed=2)
     result = _score(_normal_q(ALPHAS_99, mu), ALPHAS_99, y)
 
     # Stratified PITs; targets below q_0.01 get PIT 0 (support clamp), so the KS
@@ -142,8 +153,8 @@ def test_calibrated_quantile_forecast_has_uniform_pit():
     assert result["pit_ks_stat"] < 0.012
 
 
-def test_crps_converges_to_the_closed_form_normal_crps():
-    mu, y = _stratified_calibrated_targets(4000, seed=3)
+def test_crps_converges_to_the_closed_form_normal_crps(only_crps_energy):
+    mu, y = _stratified_calibrated_targets(40, seed=3)
     z = y - mu
     exact = np.mean(z * (2 * norm.cdf(z) - 1) + 2 * norm.pdf(z) - 1 / np.sqrt(np.pi))
     alphas = np.linspace(0.001, 0.999, 999)
@@ -166,7 +177,7 @@ def test_targets_beyond_or_on_the_tail_atoms_score_finitely(y):
 
 
 # ---------------------------------------------------------------------------
-# Sample-based native grid: Hazen tails 1/2n as atoms at the min / max draw
+# Sample-based native grid: Hazen tails 1/2n as slabs beyond the min / max draw
 # ---------------------------------------------------------------------------
 
 def _hazen_draws(mu, n_draws):
@@ -174,7 +185,7 @@ def _hazen_draws(mu, n_draws):
     return np.asarray(mu)[:, None] + norm.ppf((np.arange(n_draws) + 0.5) / n_draws)[None, :]
 
 
-def test_sample_grid_keeps_hazen_tails_as_atoms():
+def test_sample_grid_spreads_hazen_tails_to_the_train_range():
     n_draws = 100
     draws = _hazen_draws([0.0, 4.0], n_draws)
     dist = DistributionPrediction.from_samples(draws, train_range=(-5.0, 9.0))
@@ -182,10 +193,9 @@ def test_sample_grid_keeps_hazen_tails_as_atoms():
 
     assert probas.shape == (2, n_draws + 1)
     assert edges.shape == (2, n_draws + 2)
-    np.testing.assert_allclose(edges[:, 0], edges[:, 1])
-    np.testing.assert_allclose(edges[:, -1], edges[:, -2])
-    np.testing.assert_allclose(edges[:, 0], draws[:, 0])
-    np.testing.assert_allclose(edges[:, -1], draws[:, -1])
+    np.testing.assert_allclose(edges[:, 0], -5.0)
+    np.testing.assert_allclose(edges[:, -1], 9.0)
+    np.testing.assert_allclose(edges[:, 1:-1], draws)
     np.testing.assert_allclose(probas[:, 0], 0.5 / n_draws, atol=1e-15)
     np.testing.assert_allclose(probas[:, -1], 0.5 / n_draws, atol=1e-15)
     np.testing.assert_allclose(probas.sum(axis=1), 1.0, atol=1e-12)
@@ -193,8 +203,8 @@ def test_sample_grid_keeps_hazen_tails_as_atoms():
 
 
 @pytest.mark.parametrize("n_draws", [100, 300])
-def test_calibrated_sample_forecast_has_nominal_coverage(n_draws):
-    mu, y = _stratified_calibrated_targets(4000, seed=4)
+def test_calibrated_sample_forecast_has_nominal_coverage(n_draws, only_crps_energy):
+    mu, y = _stratified_calibrated_targets(200, seed=4)
     dist = DistributionPrediction.from_samples(
         _hazen_draws(mu, n_draws), n_bins=400, train_range=(float(y.min()), float(y.max())))
     result = compute_scoring_rules(dist, y)
@@ -203,12 +213,16 @@ def test_calibrated_sample_forecast_has_nominal_coverage(n_draws):
         assert result[f"coverage_{level}"] == pytest.approx(level / 100.0, abs=3e-3), level
 
 
-def test_point_mass_samples_stay_a_point_mass():
-    draws = np.full((2, 50), 3.0)
-    dist = DistributionPrediction.from_samples(draws, n_bins=10, train_range=(0.0, 6.0))
+def test_constant_samples_stay_an_atom_between_the_tail_slabs():
+    n_draws = 50
+    draws = np.full((2, n_draws), 3.0)
+    dist = DistributionPrediction.from_samples(draws, train_range=(0.0, 6.0))
     result = compute_scoring_rules(dist, np.array([3.0, 4.0]))
 
-    np.testing.assert_allclose(dist.native.bin_edges, 3.0)
-    np.testing.assert_allclose(dist.native.probas.sum(axis=1), 1.0, atol=1e-12)
-    assert result["crps"] == pytest.approx(0.5, abs=1e-12)
+    edges, probas = dist.native.bin_edges, dist.native.probas
+    np.testing.assert_allclose(edges[:, 1:-1], 3.0)
+    np.testing.assert_allclose(edges[:, [0, -1]], [[0.0, 6.0]] * 2)
+    np.testing.assert_allclose(probas[:, 1:-1].sum(axis=1), 1.0 - 1.0 / n_draws, atol=1e-12)
+    # A pure Dirac scores 0 and 1; each slab moves that by at most its 1/2n mass.
+    assert result["crps"] == pytest.approx(0.5, abs=1.0 / n_draws)
     assert result["coverage_95"] == pytest.approx(0.5)

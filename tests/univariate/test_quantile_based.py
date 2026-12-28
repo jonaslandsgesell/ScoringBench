@@ -3,12 +3,13 @@
 The quantile function ``alpha -> q(alpha)`` is read as a CDF and its nodes are
 used DIRECTLY as bin edges (``resampling_grid.cdf_nodes_to_native_PMF_grid``): the
 quantile values themselves ARE the edges and the cumulative mass at edge ``k`` is
-``alpha_k``, used verbatim (no invented tail).  The tail masses the model does
-not place -- ``alpha_0`` below ``q_0`` and ``1 - alpha_{K-1}`` above ``q_{K-1}``
--- are kept as zero-width atoms AT the outermost quantiles, so every reported
-level stays exact.  ``K`` interior levels therefore give ``K + 2`` edges and
-``K + 1`` bins with masses ``[alpha_0, diff(alphas), 1 - alpha_{K-1}]``; no atom
-is added where a level already is ``0`` / ``1``.  No resampling, no uniform
+``alpha_k``, used verbatim.  The tail masses the model does not place --
+``alpha_0`` below ``q_0`` and ``1 - alpha_{K-1}`` above ``q_{K-1}`` -- become
+uniform slabs reaching out to ``train_range``, so every reported level stays
+exact.  A tail whose quantile already lies beyond ``train_range`` is a zero-width
+atom at that quantile.  ``K`` interior levels therefore give ``K + 2`` edges and
+``K + 1`` bins with masses ``[alpha_0, diff(alphas), 1 - alpha_{K-1}]``; no tail
+bin is added where a level already is ``0`` / ``1``.  No resampling, no uniform
 grid.  This is the NATIVE view: tied quantiles stay coincident as zero-width
 Dirac bins (atoms) so the grid-robust rules (CRPS, CRTS, energy, coverage) score
 them exactly.  The density rules read the resampled view instead
@@ -17,9 +18,9 @@ them exactly.  The density rules read the resampled view instead
 The properties that matter here:
 
 * shapes / PMF validity (rows sum to 1, non-negative),
-* the edges are the quantiles verbatim -- the outermost ones doubled as tail
-  atoms, no edge beyond the quantile hull,
-* the masses are the exact level increments including the two tail atoms,
+* the interior edges are the quantiles verbatim, and the outer edges reach
+  ``train_range`` but never cut into the quantile hull,
+* the masses are the exact level increments including the two tail bins,
 * atoms (tied quantiles) survive as zero-width bins on the native PMF grid,
 * defensive handling of unsorted / non-finite / degenerate inputs.
 """
@@ -41,9 +42,8 @@ def _q2d(q, alphas, **kwargs):
     """``quantiles_to_distribution`` with a data-derived ``train_range``.
 
     ``train_range`` is a required keyword on the production function -- it is the
-    train-target range the density (resampled) view grows outward from.  These
-    unit tests only exercise the quantile -> native PMF conversion and never
-    compare models, so the finite min/max of the quantile block is a valid range;
+    train-target range that both views' tail slabs reach out to.  The finite
+    min/max of the quantile block is a valid range for tests that do not check it;
     it is widened when every value ties so ``y_hi > y_lo``.  A caller may still
     pass ``train_range`` explicitly to override.
     """
@@ -69,7 +69,7 @@ def _native_masses(alphas):
     """The exact native masses: ``[alpha_0, diff(alphas), 1 - alpha_{K-1}]``.
 
     The interior increments are the reported level differences verbatim; the two
-    tail masses are atoms on the outermost quantiles (omitted at ``0`` / ``1``).
+    tail masses get one bin each (omitted at ``0`` / ``1``).
     """
     a = np.sort(alphas)
     parts = [np.diff(a)]
@@ -80,10 +80,11 @@ def _native_masses(alphas):
     return np.concatenate(parts)
 
 
-def _with_tail_atoms(q):
-    """Quantile rows with the outermost values doubled (the tail-atom edges)."""
+def _with_tail_slabs(q, train_range):
+    """Quantile rows plus the outer slab edges, which never cut into the hull."""
     q = np.sort(q, axis=1)
-    return np.concatenate([q[:, :1], q, q[:, -1:]], axis=1)
+    lo, hi = train_range
+    return np.concatenate([np.minimum(lo, q[:, :1]), q, np.maximum(hi, q[:, -1:])], axis=1)
 
 
 def _cdf_at(dist, x):
@@ -103,7 +104,7 @@ def test_default_grid_size_matches_number_of_quantiles():
 
     k = len(ALPHAS_9)
     assert isinstance(dist, DistributionPrediction)
-    # K interior levels -> K + 2 edges (quantiles + two tail atoms), K + 1 bins.
+    # K interior levels -> K + 2 edges (quantiles + two slab edges), K + 1 bins.
     assert dist.probas.shape == (2, k + 1)
     assert dist.bin_edges.shape == (2, k + 2)
     assert dist.bin_midpoints.shape == (2, k + 1)
@@ -118,7 +119,7 @@ def test_grid_size_tracks_the_number_of_quantile_levels(n_alphas):
 
     # A single level cannot define an interval, so it becomes a zero-width atom
     # (the value repeated at levels [0, 1] -> one bin, no tail atoms); K > 1
-    # interior levels give K + 1 bins (two tail atoms).
+    # interior levels give K + 1 bins (two tail bins).
     n_bins = 1 if n_alphas == 1 else n_alphas + 1
     assert dist.probas.shape == (3, n_bins)
     assert dist.bin_edges.shape == (3, n_bins + 1)
@@ -143,41 +144,41 @@ def test_shape_mismatch_raises():
 # ---------------------------------------------------------------------------
 
 def test_edges_are_the_quantiles_verbatim():
-    """The quantile values ARE the bin edges -- no resampling, no invented tail.
+    """The quantile values ARE the interior bin edges -- no resampling.
 
     Two rows with wildly different scales (sigma = 1e-3 and 50) are converted in
-    one call; the edges of each row are exactly its (sorted) quantiles, with the
-    outermost two doubled as the zero-width tail atoms.
+    one call; the interior edges of each row are exactly its (sorted) quantiles,
+    and the outer two are the edges of the tail slabs.
     """
     q = _normal_quantiles(ALPHAS_9, [0.0, 100.0], [1e-3, 50.0])
-    dist = _q2d(q, ALPHAS_9)
+    train_range = (-10.0, 120.0)
+    dist = _q2d(q, ALPHAS_9, train_range=train_range)
 
-    np.testing.assert_allclose(dist.bin_edges, _with_tail_atoms(q), rtol=1e-12)
+    np.testing.assert_allclose(dist.bin_edges, _with_tail_slabs(q, train_range), rtol=1e-12)
     assert np.all(np.diff(dist.bin_edges, axis=1) >= 0.0)
     np.testing.assert_allclose(
         dist.bin_midpoints, (dist.bin_edges[:, :-1] + dist.bin_edges[:, 1:]) / 2
     )
 
 
-def test_support_is_the_quantile_hull_no_invented_tail():
-    """The support is exactly ``[q_0, q_{K-1}]`` -- no invented tail either side.
+def test_support_is_the_train_range_grown_to_the_quantile_hull():
+    """The support is ``[min(lo, q_0), max(hi, q_{K-1})]`` for each row.
 
-    The mass below ``alpha_0`` / above ``alpha_{K-1}`` sits as atoms ON the
-    outermost quantiles rather than on an invented tail, so the reported support
-    is the quantile hull itself.
+    Row 0 lies inside ``train_range``, so both tails reach its ends.  Row 1
+    exceeds the upper end, so its upper tail stays an atom at ``q_{K-1}``.
     """
     q = _normal_quantiles(ALPHAS_9, [0.0, 5.0], [1.0, 2.0])
-    dist = _q2d(q, ALPHAS_9)
+    dist = _q2d(q, ALPHAS_9, train_range=(-4.0, 5.0))
 
-    np.testing.assert_allclose(dist.bin_edges[:, 0], q[:, 0], rtol=1e-12)
-    np.testing.assert_allclose(dist.bin_edges[:, -1], q[:, -1], rtol=1e-12)
+    np.testing.assert_allclose(dist.bin_edges[:, 0], [-4.0, -4.0], rtol=1e-12)
+    np.testing.assert_allclose(dist.bin_edges[:, -1], [5.0, q[1, -1]], rtol=1e-12)
 
 
-def test_masses_are_the_level_increments_with_tail_atoms():
+def test_masses_are_the_level_increments_with_tail_bins():
     """Masses are ``[alpha_0, diff(alphas), 1 - alpha_{K-1}]`` -- no rescaling.
 
     The quantiles are the edges and ``C`` at them is ``alpha``, so the bin masses
-    are the level increments verbatim plus the two tail atoms -- independent of
+    are the level increments verbatim plus the two tail bins -- independent of
     the quantile *values*, which only set where the mass sits, not how much.
     """
     q = _normal_quantiles(ALPHAS_9, [0.0, 3.0], [1.0, 0.5])
@@ -335,12 +336,13 @@ def test_tied_quantiles_survive_as_atoms_on_the_native_grid():
     # Native grid: zero-width bins (atoms) are allowed and expected on tied rows.
     assert np.all(widths >= 0.0)
     assert np.any(widths[1] == 0.0), "tied quantiles must stay coincident (atoms)"
-    # The edges are the quantiles verbatim, so the support spans them.
+    # Row 1 starts at the train minimum; its upper tail reaches the train maximum.
     assert dist.bin_edges[1, 0] == pytest.approx(1.0)
-    assert dist.bin_edges[1, -1] == pytest.approx(2.0)
+    assert dist.bin_edges[1, -2] == pytest.approx(2.0)
+    assert dist.bin_edges[1, -1] == pytest.approx(8.0)
     np.testing.assert_allclose(dist.probas.sum(axis=1), 1.0, atol=1e-12)
-    # The fully tied (point-mass) row is a Dirac at 7.0.
-    assert dist.mean[0] == pytest.approx(7.0, abs=1e-3)
+    # The fully tied row is a Dirac at 7.0 plus slabs of mass 0.01 over [1, 7] and [7, 8].
+    assert dist.mean[0] == pytest.approx(0.01 * 4.0 + 0.98 * 7.0 + 0.01 * 7.5)
 
     metrics = compute_metrics(dist, np.array([7.0, 1.5, 7.0]))
     for key, value in metrics.items():
@@ -377,10 +379,11 @@ def test_explicit_mean_overrides_pmf_mean():
 def test_rows_are_independent():
     """Row i's output must not depend on the other rows in the batch."""
     q = _normal_quantiles(ALPHAS_9, [0.0, 500.0, -20.0], [1.0, 0.01, 7.0])
-    batch = _q2d(q, ALPHAS_9)
+    train_range = (float(q.min()), float(q.max()))
+    batch = _q2d(q, ALPHAS_9, train_range=train_range)
 
     for i in range(q.shape[0]):
-        single = _q2d(q[i : i + 1], ALPHAS_9)
+        single = _q2d(q[i : i + 1], ALPHAS_9, train_range=train_range)
         np.testing.assert_allclose(batch.probas[i], single.probas[0], atol=1e-12)
         np.testing.assert_allclose(batch.bin_edges[i], single.bin_edges[0], rtol=1e-12)
 

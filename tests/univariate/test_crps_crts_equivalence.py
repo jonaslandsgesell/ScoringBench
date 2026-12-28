@@ -63,10 +63,18 @@ def _energy_b1(edges, probas, y):
     return compute_energy_score_histogram_corrected(pt, et, yt, betas=[1.0])["energy_score_beta_1.0"]
 
 
-def _quantile_pinball_crps(quantiles, levels, y):
-    """Integrate 2 * pinball loss over a piecewise-linear quantile function."""
+def _quantile_pinball_crps(quantiles, levels, y, train_range):
+    """Integrate 2 * pinball loss over a piecewise-linear quantile function.
+
+    Levels 0 and 1 sit at the ends of ``train_range``, or at the outermost
+    quantile where that lies further out.
+    """
     alphas = np.concatenate(([0.0], np.asarray(levels, dtype=float), [1.0]))
-    values = np.concatenate(([quantiles[0]], np.asarray(quantiles, dtype=float), [quantiles[-1]]))
+    values = np.concatenate((
+        [min(train_range[0], quantiles[0])],
+        np.asarray(quantiles, dtype=float),
+        [max(train_range[1], quantiles[-1])],
+    ))
     nodes, weights = np.polynomial.legendre.leggauss(3)
     score = 0.0
     for lo, hi, q_lo, q_hi in zip(alphas[:-1], alphas[1:], values[:-1], values[1:]):
@@ -154,12 +162,13 @@ def test_quantile_native_crps_equals_energy_beta_one():
     levels = np.array([0.1, 0.3, 0.65, 0.9])
     quantiles = np.array([[-2.0, -0.5, 1.25, 4.0]])
     target = np.array([0.75])
+    train_range = (-3.0, 5.0)
     prediction = DistributionPrediction.from_multi_quantile(
-        quantiles, levels, train_range=(-3.0, 5.0),
+        quantiles, levels, train_range=train_range,
     )
 
     scores = compute_scoring_rules(prediction, target, representation="native")
-    quantile_crps = _quantile_pinball_crps(quantiles[0], levels, target[0])
+    quantile_crps = _quantile_pinball_crps(quantiles[0], levels, target[0], train_range)
     native_energy = _energy_b1(
         prediction.native.bin_edges[0],
         prediction.native.probas[0],
