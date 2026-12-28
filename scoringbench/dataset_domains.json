@@ -1,0 +1,807 @@
+{
+  "about": "Application domain of each ScoringBench dataset. If automatically_assigned is false, the label comes from Table B.1 of the BeyondArena paper (https://arxiv.org/abs/2606.30410). If it is true, Claude assigned the label from the dataset description and nobody has checked it. 'Synthetic & Undisclosed' is not a BeyondArena domain. Multivariate names omit the _d{D} suffix.",
+  "univariate": {
+    "1000-Cameras-Dataset": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Camera prices from product specifications"
+    },
+    "1027_ESL": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Employee selection: expert ratings of job applicants"
+    },
+    "1028_SWD": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Social workers' decisions: risk assessments of children in their families"
+    },
+    "1029_LEV": {
+      "domain": "Education",
+      "automatically_assigned": true,
+      "summary": "Lecturer evaluations by students"
+    },
+    "1030_ERA": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Employee acceptance or rejection ratings"
+    },
+    "1193_BNG_lowbwt": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Low birth weight data, synthetically resampled"
+    },
+    "1199_BNG_echoMonths": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Survival after a heart attack from echocardiograms, synthetically resampled"
+    },
+    "1201_BNG_breastTumor": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Breast tumor size, synthetically resampled"
+    },
+    "1203_BNG_pwLinear": {
+      "domain": "Synthetic & Undisclosed",
+      "automatically_assigned": true,
+      "summary": "Artificial piecewise linear function, synthetically resampled"
+    },
+    "215_2dplanes": {
+      "domain": "Synthetic & Undisclosed",
+      "automatically_assigned": true,
+      "summary": "Artificial data from Breiman et al. (1984)"
+    },
+    "218_house_8L": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Median house prices from US census data"
+    },
+    "225_puma8NH": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Simulated dynamics of a Puma 560 robot arm"
+    },
+    "227_cpu_small": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Computer system activity measures"
+    },
+    "294_satellite_image": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Land cover from Landsat satellite images"
+    },
+    "344_mv": {
+      "domain": "Synthetic & Undisclosed",
+      "automatically_assigned": true,
+      "summary": "Artificial data with dependent attributes"
+    },
+    "503_wind": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Daily wind speeds at Irish weather stations"
+    },
+    "529_pollen": {
+      "domain": "Synthetic & Undisclosed",
+      "automatically_assigned": true,
+      "summary": "Synthetic data that only carries the name pollen"
+    },
+    "547_no2": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "NO2 air pollution at a road"
+    },
+    "564_fried": {
+      "domain": "Synthetic & Undisclosed",
+      "automatically_assigned": true,
+      "summary": "Artificial Friedman function"
+    },
+    "595_fri_c0_1000_10": {
+      "domain": "Synthetic & Undisclosed",
+      "automatically_assigned": true,
+      "summary": "Artificial Friedman function"
+    },
+    "AIRFOIL": {
+      "domain": "Physics & Astronomy",
+      "automatically_assigned": false,
+      "beyondarena_name": "airfoil_self_noise"
+    },
+    "Ailerons": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Control of the ailerons of an F16 aircraft"
+    },
+    "Airlines_DepDelay_10M": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Departure delays of US flights"
+    },
+    "Allstate_Claims_Severity": {
+      "domain": "Insurance",
+      "automatically_assigned": false,
+      "beyondarena_name": "allstate_claims_severity"
+    },
+    "Another-Dataset-on-used-Fiat-500-(1538-rows)": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": false,
+      "beyondarena_name": "fiat_500"
+    },
+    "BIAS_CORRECTION": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Bias correction of next-day temperature forecasts"
+    },
+    "BNG(stock)": {
+      "domain": "Finance",
+      "automatically_assigned": true,
+      "summary": "Stock prices of ten companies, synthetically resampled"
+    },
+    "Bike_Sharing_Demand": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Rental demand of a bike sharing system"
+    },
+    "Buzzinsocialmedia_Twitter": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Popularity of topics on Twitter"
+    },
+    "CPS1988": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Wages from the US Current Population Survey 1988"
+    },
+    "CookbookReviews": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "User ratings of recipes"
+    },
+    "Ele2": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Maintenance costs of electrical networks"
+    },
+    "Energy_Efficiency": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Heating load of simulated buildings"
+    },
+    "Goodreads-Computer-Books": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "User ratings of computer books"
+    },
+    "IEEE80211aa-GATS": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Goodput of a simulated wireless network"
+    },
+    "Infrared_Thermography_Temperature": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Oral temperature of patients from infrared images"
+    },
+    "Job_Profitability": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Gross margin of jobs"
+    },
+    "Laser": {
+      "domain": "Physics & Astronomy",
+      "automatically_assigned": true,
+      "summary": "Intensity time series of a far-infrared laser"
+    },
+    "MIP-2016-regression": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Runtimes of mixed integer programming solvers"
+    },
+    "Mercedes_Benz_Greener_Manufacturing": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": false,
+      "beyondarena_name": "mercedes_benz_greener_manufacturing"
+    },
+    "MiamiHousing2016": {
+      "domain": "Finance",
+      "automatically_assigned": false,
+      "beyondarena_name": "miami_housing"
+    },
+    "Moneyball": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Runs scored by baseball teams"
+    },
+    "Mortgage": {
+      "domain": "Finance",
+      "automatically_assigned": true,
+      "summary": "30-year mortgage rate from US economic data"
+    },
+    "NASA_PHM2008": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Degradation of simulated aircraft engines"
+    },
+    "OnlineNewsPopularity": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Shares of online news articles"
+    },
+    "PRODUCTIVITY": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": false,
+      "beyondarena_name": "garments_worker_productivity"
+    },
+    "Parkinsons_Telemonitoring": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": false,
+      "beyondarena_name": "telemonitoring_parkinsons_biomedical_voice_measurements"
+    },
+    "QSAR-TID-10980": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Activity of molecules on a drug target"
+    },
+    "QSAR-TID-11": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": false,
+      "beyondarena_name": "qsar_tid_11"
+    },
+    "QsarFishToxicity": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": false,
+      "beyondarena_name": "qsar_fish_toxicity"
+    },
+    "SAT11-HAND-runtime-regression": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": false,
+      "beyondarena_name": "sat11_hand_algo_runtime"
+    },
+    "SGEMM_GPU_kernel_performance": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Runtimes of a GPU matrix product"
+    },
+    "Student_Performance": {
+      "domain": "Education",
+      "automatically_assigned": true,
+      "summary": "Final maths grades of secondary school students"
+    },
+    "Treasury": {
+      "domain": "Finance",
+      "automatically_assigned": true,
+      "summary": "1-month CD rate from US economic data"
+    },
+    "Wizmir": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Mean temperature in Izmir from weather data"
+    },
+    "Yolanda": {
+      "domain": "Synthetic & Undisclosed",
+      "automatically_assigned": true,
+      "summary": "AutoML challenge data with anonymous features"
+    },
+    "abalone": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Age of abalone from physical measurements"
+    },
+    "analcatdata_supreme": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Decisions of the US Supreme Court"
+    },
+    "avocado_sales": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Avocado prices in US markets"
+    },
+    "bank32nh": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Simulated bank customers who leave because of queues"
+    },
+    "bank8FM": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Simulated bank customers who leave because of queues"
+    },
+    "black_friday": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Customer purchases on Black Friday"
+    },
+    "boston": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "House prices in Boston"
+    },
+    "california": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": false,
+      "beyondarena_name": "houses"
+    },
+    "colleges": {
+      "domain": "Education",
+      "automatically_assigned": true,
+      "summary": "Share of students with Pell grants at US colleges"
+    },
+    "concrete_compressive_strength": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": false,
+      "beyondarena_name": "concrete_compressive_strength"
+    },
+    "cpu_act": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Computer system activity measures"
+    },
+    "dataset_sales": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Product sales per vending machine and day"
+    },
+    "debutanizer": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Butane content in a refinery column"
+    },
+    "diamonds": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": false,
+      "beyondarena_name": "diamonds"
+    },
+    "elevators": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Control of the elevators of an F16 aircraft"
+    },
+    "fifa": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Wages of football players"
+    },
+    "house_16H": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Median house prices from US census data"
+    },
+    "house_prices_nominal": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "House prices in Ames, Iowa"
+    },
+    "house_sales": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "House prices in King County"
+    },
+    "houses": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": false,
+      "beyondarena_name": "houses"
+    },
+    "isolet": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Spoken letter recognition"
+    },
+    "kin8nm": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Simulated kinematics of a robot arm"
+    },
+    "mauna-loa-atmospheric-co2": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Weekly CO2 concentration at Mauna Loa"
+    },
+    "medical_charges": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Medicare payments for inpatient stays"
+    },
+    "nyc-taxi-green-dec-2016": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Tips for New York taxi rides"
+    },
+    "particulate-matter-ukair-2017": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Hourly particulate matter in the UK"
+    },
+    "pol": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Commercial telecommunication application"
+    },
+    "puma32H": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Simulated dynamics of a Puma 560 robot arm"
+    },
+    "quake": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Earthquake magnitudes"
+    },
+    "sensory": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Sensory evaluation of wine from a vineyard experiment"
+    },
+    "socmob": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Social mobility between fathers and sons"
+    },
+    "space_ga": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Voter turnout in US counties"
+    },
+    "stock_fardamento02": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Stock withdrawals of work uniforms"
+    },
+    "sulfur": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Gas concentrations in a sulfur recovery unit"
+    },
+    "superconduct": {
+      "domain": "Physics & Astronomy",
+      "automatically_assigned": false,
+      "beyondarena_name": "superconductivity"
+    },
+    "tecator": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Fat content of meat from infrared spectra"
+    },
+    "topo_2_1": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Drug design: activity of molecules"
+    },
+    "us_crime": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Violent crime in US communities"
+    },
+    "visualizing_soil": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Soil resistivity measurements in a field"
+    },
+    "wine_quality": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": false,
+      "beyondarena_name": "wine_quality"
+    },
+    "year": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Release year of songs from audio features"
+    },
+    "yprop_4_1": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Drug design: activity of molecules"
+    }
+  },
+  "multivariate": {
+    "airgap_windage_heat_transfer_cfd": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Simulated air gap of electric machines"
+    },
+    "asds_courtemanche_atrial_biomarkers": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Simulated human atrial cardiac cells"
+    },
+    "asds_fourchamber_heart_pv": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Simulated pressure and volume of the human heart"
+    },
+    "asds_kaesbach_catchment_flow": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Simulated subsurface flow in a catchment"
+    },
+    "asds_maleckar_atrial_biomarkers": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Simulated human atrial cardiac cells"
+    },
+    "asds_torord_ionic_calcium": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Simulated calcium in human ventricular cells"
+    },
+    "biomass_pyrolysis_bioliquid_water": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Yield and water content of biomass pyrolysis"
+    },
+    "bosch_engine1_steady_state": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Measurements of a gasoline engine"
+    },
+    "bosch_engine2_steady_state": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Measurements of a gasoline engine"
+    },
+    "brgoch_superhard_moduli": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Bulk and shear modulus of materials"
+    },
+    "camels_us_signatures": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Hydrology of US catchments"
+    },
+    "cts_cylinder_buckling_doe": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Buckling load of composite cylinders"
+    },
+    "dheur_calcofi_salinity_temperature": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Ocean temperature and salinity by depth"
+    },
+    "dheur_camehl_household_expenditure": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Income and expenditure of US households"
+    },
+    "dheur_feldman_kc_house": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "House prices and latitude in King County"
+    },
+    "edboplus_suzuki_conv_sel": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Conversion and selectivity of a Suzuki coupling"
+    },
+    "fbpic_lpa_multiobjective": {
+      "domain": "Physics & Astronomy",
+      "automatically_assigned": true,
+      "summary": "Simulated laser-plasma accelerator"
+    },
+    "fdm_3d_printing_aktepe": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Mechanical quality of 3D printed parts"
+    },
+    "heplots_nlsy_achievement": {
+      "domain": "Education",
+      "automatically_assigned": true,
+      "summary": "Maths and reading achievement of children"
+    },
+    "hlsyn_v18_gemm_p": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Latency and resources of FPGA designs"
+    },
+    "htgr_microreactor_quadrant_flux": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Simulated neutron flux in a nuclear microreactor"
+    },
+    "icub_dyn_2": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Forces and torques of the iCub robot arm"
+    },
+    "inputsens_poppler": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Output size and runtime of a PDF tool"
+    },
+    "inputsens_x264": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Output size and runtime of a video encoder"
+    },
+    "mass_crabs_morphology": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Body measurements of crabs"
+    },
+    "meuse_heavy_metals": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Heavy metals in the soil of a floodplain"
+    },
+    "moleculenet_qm8_rdkit": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Excited-state properties of small molecules"
+    },
+    "moleculenet_qm9_rdkit": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Quantum chemical properties of small molecules"
+    },
+    "mulan_atp1d": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Next-day airline ticket prices"
+    },
+    "mulan_enb": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Heating and cooling load of simulated buildings"
+    },
+    "mulan_oes10": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Employment by occupation in US cities"
+    },
+    "mulan_rf1": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "River flow in the Mississippi network"
+    },
+    "mulan_scm1d": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Product prices in a supply chain competition"
+    },
+    "mulan_scm20d": {
+      "domain": "Business & Marketing",
+      "automatically_assigned": true,
+      "summary": "Product prices in a supply chain competition"
+    },
+    "mulan_slump": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Slump, flow and strength of concrete"
+    },
+    "nhanes_2007_2012_spirometry": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Lung function of NHANES participants"
+    },
+    "nrel_fowt_fatigue_del": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Fatigue loads of a floating wind turbine"
+    },
+    "nyc_taxi_dropoff": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Drop-off location of New York taxi rides"
+    },
+    "openml_mlr_glmnet_rng": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Performance of machine learning configurations"
+    },
+    "openml_mlr_knn_rng": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Performance of machine learning configurations"
+    },
+    "openml_youtube_personality": {
+      "domain": "Social Science",
+      "automatically_assigned": true,
+      "summary": "Personality impressions of video bloggers"
+    },
+    "perovskite_modules_pce_jsc_ff": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Efficiency of perovskite solar modules"
+    },
+    "piezo_quadfinger_harvester": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Power of a piezoelectric energy harvester"
+    },
+    "plate_bolted_natural_frequencies": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Natural frequencies of a steel plate"
+    },
+    "pvd_alcu_apc_spc_metrology": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Metal layers in semiconductor production"
+    },
+    "pymaise_bison_fuel_performance": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Simulated performance of nuclear fuel"
+    },
+    "pymaise_neacrp_rod_ejection": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Simulated rod ejection in a nuclear reactor"
+    },
+    "qtl_multitrait_arabidopsis_metabolites": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Plant metabolites from genetic markers"
+    },
+    "recycled_aggregate_concrete_mech": {
+      "domain": "Chemistry & Material Science",
+      "automatically_assigned": true,
+      "summary": "Mechanical properties of recycled concrete"
+    },
+    "rrr_combo17_galaxy_izenman": {
+      "domain": "Physics & Astronomy",
+      "automatically_assigned": true,
+      "summary": "Brightness and redshift of galaxies"
+    },
+    "sensaifood_grainit_cereal_nir": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Protein and moisture of cereal grain from spectra"
+    },
+    "shanghai_residential_cooling_heating": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Heating and cooling load of simulated buildings"
+    },
+    "soil_p_adsorption_isotherm": {
+      "domain": "Environmental Science & Climate",
+      "automatically_assigned": true,
+      "summary": "Phosphorus adsorption of soil"
+    },
+    "strocchi_circadapt_pv": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Simulated pressure and volume of the human heart"
+    },
+    "systemfit_ppine_growth": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Growth of ponderosa pines"
+    },
+    "tamu_maize_uav_growth_n": {
+      "domain": "Biology & Life Sciences",
+      "automatically_assigned": true,
+      "summary": "Growth and nitrogen uptake of maize from drone images"
+    },
+    "u3a_cold_region_design_12obj": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Design objectives of a simulated building"
+    },
+    "uci_porto_taxi_destination": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Destination of taxi trips in Porto"
+    },
+    "uci_tetouan_power": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Power consumption of Tetouan city"
+    },
+    "ule_residential_ann_egy": {
+      "domain": "Industry & Manufacturing",
+      "automatically_assigned": true,
+      "summary": "Energy use and comfort of simulated buildings"
+    },
+    "zeus_gpu_power_trace": {
+      "domain": "Technology & Internet",
+      "automatically_assigned": true,
+      "summary": "Training time and power draw of GPUs"
+    },
+    "zurich_3d_bodyscan_composition": {
+      "domain": "Medical & Healthcare",
+      "automatically_assigned": true,
+      "summary": "Body composition from 3D body scans"
+    }
+  }
+}

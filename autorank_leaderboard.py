@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from autorank import autorank, plot_stats, create_report, latex_table
 from scipy import stats
 
 logger = logging.getLogger(__name__)
+
+DOMAINS_PATH = Path(__file__).resolve().parent / "scoringbench" / "dataset_domains.json"
 
 # Density-based scoring rules (cde_loss, dpd_beta_*, pseudospherical_alpha_*)
 # AND the PIT KS diagnostic (pit_ks_stat / pit_ks_pvalue) are only valid against
@@ -555,6 +558,29 @@ def save_merged_cd_data(out_dir, metric, autorank_rankedDF, autorank_result, mea
         json.dump(cd_data, f, indent=2)
 
 
+def _require_dataset_domains(root):
+    """Raise if a dataset of a ScoringBench run has no entry in dataset_domains.json."""
+    run = re.fullmatch(
+        r"output_(univariate|multivariate)_scoringbench_d(\d+)_n\d+", os.path.basename(os.path.normpath(root))
+    )
+    if run is None:
+        return
+    variate, dim = run.groups()
+    with open(DOMAINS_PATH, encoding="utf-8") as f:
+        labeled = json.load(f)[variate]
+    datasets = set()
+    for path in Path(root).glob("*.parquet"):
+        datasets.update(pd.read_parquet(path, columns=["dataset"])["dataset"])
+    if variate == "multivariate":
+        datasets = {name.removesuffix(f"_d{dim}") for name in datasets}
+    missing = sorted(datasets - set(labeled))
+    if missing:
+        raise ValueError(
+            f"No domain for {', '.join(missing)}. The rankings are written, but the website shows these "
+            f"datasets as unlabeled. Add them to {DOMAINS_PATH} with automatically_assigned: true."
+        )
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -663,7 +689,6 @@ def main():
             latex_str = buffer.getvalue()
             if latex_str.strip():
                 # Escape underscores in model names (lines that don't start with \)
-                import re
                 lines = latex_str.split('\n')
                 for i, line in enumerate(lines):
                     if line and not line[0] == '\\' and ' & ' in line:
@@ -727,6 +752,8 @@ def main():
 
         # --- Save merged JSON ---
         save_merged_cd_data(out_dir, metric, autorank_rankedDF, autorank_result, mean_rankedDF, order, hib)
+
+    _require_dataset_domains(root)
 
 
 if __name__ == "__main__":
