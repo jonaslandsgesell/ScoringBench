@@ -21,10 +21,8 @@ Y -> -Y (:func:`orient`); its column name says ``left``.
 On the normalized upper order statistics of the test set (Bladt & Øhlenschlæger 2026), right tail only, at
 k = N · BO_K_FRACTIONS with threshold t = Y_(N-k), the (k+1)-th largest test outcome:
 
-* ``pareto_logs_right``: each forecast is reduced to the Pareto index γ of its marginal mixture over the test rows,
-  the Hill functional at its own (1 - k/N)-quantile (:func:`survival_log_integral`, :func:`mixture_hill`); the
-  normalized outcomes Y_(N-i+1)/t, i = 1..k, are scored with the Pareto log score (:func:`pareto_log_loss`). Proper
-  for γ, not for the forecast; minimised by the Hill estimate of the test set.
+* ``pareto_logs_right``: score each strict exceedance y/t using the forecast's mean log excess
+  conditional on that row's covariates and Y > t. The shared threshold is positive.
 * ``owcrps_right``: outcome-weighted CRPS (Holzmann & Klar 2017, eq. 11): on the rows above t, the CRPS of each
   row's forecast law of Y/t given Y > t (:func:`excess_crps`), 0 elsewhere. Proper but blind to P(Y > t).
 * ``owcrps_brier_right``: the same plus the Brier score of P(Y > t) on every row (:func:`exceedance_brier`), their
@@ -278,6 +276,23 @@ def var_es(edges, probas, tau: float) -> tuple[np.ndarray, np.ndarray]:
     return var, es
 
 
+def elementary_quantile_scores(q: np.ndarray, y: np.ndarray, theta: np.ndarray, tau: float) -> np.ndarray:
+    """Per-row elementary scores (1{y < q} - tau)(1{theta < q} - 1{theta < y}) of Ehm et al. (2016), shape (n, K).
+
+    Their integral over theta is the pinball loss of the tau-quantile q.
+    """
+    q, y, theta = np.asarray(q, dtype=np.float64)[:, None], np.asarray(y, dtype=np.float64)[:, None], theta[None, :]
+    return ((y < q) - tau) * ((theta < q).astype(np.float64) - (theta < y))
+
+
+def brier_curve(edges, probas, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """Per-row Brier scores (F(z) - 1{y <= z})^2 at the thresholds z, shape (n, K); ∫_u^∞ dz gives the twCRPS."""
+    e, c = _grid(edges, probas)
+    y = np.asarray(y, dtype=np.float64)
+    F = np.stack([_cdf(e, c, np.full(len(y), zk))[1] for zk in z], axis=1)
+    return (F - (y[:, None] <= z[None, :])) ** 2
+
+
 def fz0(y: np.ndarray, var: np.ndarray, es: np.ndarray, tau: float, c: float) -> np.ndarray:
     """FZ0 on y + c; NaN for every row if any ES + c <= 0 (the score is undefined there)."""
     y, v, e = y + c, var + c, es + c
@@ -360,13 +375,19 @@ def mixture_hill(z: np.ndarray, S_mean: np.ndarray, I_mean: np.ndarray, p: float
     return float(np.interp(lq, np.log(z), I_mean)) / p
 
 
-def pareto_log_loss(gamma: float, hill: float) -> float:
-    """Mean of -log f_γ(r_i) over r_i = Y_(N-i+1) / Y_(N-k), i = 1..k, with f_γ the Pareto(γ) density on [1, ∞).
+def pareto_log_loss(gamma, log_ratio):
+    """Negative Pareto log density of y/t, with log_ratio = log(y/t)."""
+    gamma = np.maximum(gamma, 1e-3)
+    return np.log(gamma) + (1.0 / gamma + 1.0) * log_ratio
 
-    Equals log γ + (1/γ + 1) · hill, where hill is the Hill estimate (1/k) Σ log r_i; minimised at γ = hill.
-    """
-    gamma = max(gamma, 1e-3)
-    return float(np.log(gamma) + (1.0 / gamma + 1.0) * hill)
+
+def conditional_pareto_logs(edges, probas, y, t):
+    """Score strict exceedances using each row's E[log(Y/t) | X, Y > t]."""
+    survival, integral = survival_log_integral(edges, probas, np.array([t]))
+    # A zero atom scales numerator and denominator equally at positive t.
+    # With no support above t, use the lower boundary of the Pareto family.
+    gamma = np.divide(integral, survival, out=np.zeros_like(integral), where=survival > 0)
+    return pareto_log_loss(gamma[:, 0], np.log(y / t))
 
 
 def excess_crps(edges, probas, y: np.ndarray, t: float) -> np.ndarray:

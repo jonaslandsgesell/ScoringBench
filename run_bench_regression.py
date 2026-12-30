@@ -16,7 +16,7 @@ Usage
 
 Tail track (small training sets, one large fixed test set, tail scoring rules):
     python run_bench_regression.py --track tailbench --context_size 1000
-    python run_bench_regression.py --track tailbench --lite   # 2 draws, 5000 test rows
+    python run_bench_regression.py --track tailbench --lite   # 2 resamples, 5000 test rows
 """
 
 import sys
@@ -53,9 +53,9 @@ def parse_args():
              "(see scoringbench/univariate/tail/).",
     )
     p.add_argument("--context_size", type=int, default=tail_cfg.CONTEXT_SIZE,
-                   help="tailbench: training rows per draw")
-    p.add_argument("--n_draws", type=int, default=tail_cfg.N_DRAWS,
-                   help="tailbench: context draws per dataset (stored as fold)")
+                   help="tailbench: training rows per resample")
+    p.add_argument("--n_resamples", type=int, default=tail_cfg.N_RESAMPLES,
+                   help="tailbench: context resamples per dataset (stored as fold)")
     p.add_argument("--n_test", type=int, default=tail_cfg.N_TEST,
                    help="tailbench: fixed test rows per dataset")
     p.add_argument(
@@ -97,11 +97,11 @@ def run_tail_track(args):
             print(f"Error: --dataset_index {args.dataset_index} is out of range (0..{len(datasets) - 1})")
             sys.exit(1)
         datasets = [datasets[args.dataset_index]]
-    n_draws, n_test = (2, 5_000) if args.lite else (args.n_draws, args.n_test)
+    n_resamples, n_test = (2, 5_000) if args.lite else (args.n_resamples, args.n_test)
     output_dir = (Path(args.output_dir) if args.output_dir else
-                  project_root / "output" / f"output_tail_univariate_d1_n{args.context_size}")
+                  project_root / "output" / f"output_tail_conditional_univariate_d1_n{args.context_size}")
     run_tail_benchmark(datasets, {m: MODELS[m] for m in names}, output_dir,
-                       context_size=args.context_size, n_draws=n_draws, n_test=n_test, seed=args.seed)
+                       context_size=args.context_size, n_resamples=n_resamples, n_test=n_test, seed=args.seed)
 
 
 if __name__ == "__main__":

@@ -2,8 +2,7 @@
 
 from pathlib import Path
 
-# OpenML regression datasets with heavy upper tails and enough rows for a large fixed test set. Every dataset must
-# pass .claude/skills/add-tail-dataset/scripts/check_tail_index.py: xi > 0 in the top 1% of its target.
+# Historical cohort. Screen additions with .claude/skills/add-tail-dataset/scripts/check_tail_index.py.
 # drop: columns that leak the target (repeat measurements, sums that contain it) or are free-text ids.
 DATASETS = [
     {"name": "allstate_claims_severity", "id": 42571, "drop": []},
@@ -23,19 +22,21 @@ DATASETS += [
               "pricing_game_2016_french_fleet", "australian_vehicle_insurance_2004_2005")
 ]
 
-CONTEXT_SIZE: int = 1_000   # training rows per draw
-N_DRAWS: int = 10           # context draws per dataset; stored as ``fold``
+CONTEXT_SIZE: int = 1_000   # training rows per resample
+N_RESAMPLES: int = 5        # context resamples per dataset; stored as ``fold``
 N_TEST: int = 50_000        # fixed test rows, disjoint from every context
 SCORE_CHUNK: int = 2_000    # test rows scored at once, to bound memory; prediction is one call per model
-MIN_EXCEEDANCES: int = 20   # a threshold score of a draw is NaN when fewer test rows lie beyond the threshold
+MIN_EXCEEDANCES: int = 20   # a threshold score of a resample is NaN when fewer test rows lie beyond the threshold
 # Thresholds are named <side>_<u>: right scores the tail above u, left the tail below u.
 SCORED_THRESHOLDS = ("right_q99", "right_cond", "left_q01", "left_cond")   # twcrps_<side>_<u>
 SMOOTH_THRESHOLDS = ("right_q99", "left_q01")                               # twcrps_<side>_<u>_smooth
 CALIBRATION_THRESHOLDS = ("right_q99", "left_q01")                          # tailcal_occurrence_<side>_<u>, tailcal_severity_<side>_<u>
 FZ0_THRESHOLDS = {"right": "right_q99", "left": "left_q01"}   # fz0_<side> is NaN when this one is
 BO_K_FRACTIONS = (0.001, 0.002, 0.005, 0.01)   # k/N of the upper order statistics scored by pareto_logs, owcrps, owcrps_brier
+MURPHY_LEVELS = (0.99, 0.999)   # quantile levels of the Murphy diagrams, murphy_q<level>_<j>
+MURPHY_GRID: int = 60           # theta_j: test-set quantiles at levels 1 - geomspace(0.05, 1/N); murphy_theta_<j>
+HURDLE_MIN_SHARE: float = 0.01  # Fraction of exact zeros for the dataset-level tail index.
 ATOM_MIN_SHARE: float = 0.05   # a training value is an atom when at least this share of training targets equals it
 
-# A short line-up of MODELS keys, so a full run stays affordable: two TabPFN versions, another
-# in-context learner, and two tree/boosting baselines with a quantile and a parametric (Gaussian) tail.
-MODELS = ["tabpfn_v4_api", "tabpfn_v3_5", "tabiclv2", "catboost_quantile", "ngboost_gaussian"]
+MODELS = ["tabpfn_v4_api", "tabpfn_v3_5", "tabiclv2", "catboost_quantile", "ngboost_gaussian",
+          "causilo_v1_5", "kumo_tabular_large"]

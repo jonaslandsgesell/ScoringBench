@@ -6,7 +6,7 @@ representations: a dense quantile head (``from_multi_quantile``) and a grid-nati
 (``from_histogram(is_grid_native=True)``). Then it measures row-level power, the sparse
 exceedance rule, and non-finite values.
 
-    PYTHONPATH=. python scripts/validate_tail_track.py --out <dir> [--n_draws 5] [--stages all]
+    PYTHONPATH=. python scripts/validate_tail_track.py --out <dir> [--n_resamples 5] [--stages all]
 """
 
 from __future__ import annotations
@@ -219,7 +219,7 @@ def factories(s: Setting, edges: np.ndarray) -> dict:
 # Stage 1: the real pipeline
 # ---------------------------------------------------------------------------
 
-def stage_pipeline(out: Path, n_test: int, n_draws: int, context: int, seed: int,
+def stage_pipeline(out: Path, n_test: int, n_resamples: int, context: int, seed: int,
                    settings: list[str], n_pool: int = 60_000) -> pd.DataFrame:
     data = {}
     for name in settings:
@@ -229,14 +229,14 @@ def stage_pipeline(out: Path, n_test: int, n_draws: int, context: int, seed: int
     for name in settings:
         s = SETTINGS[name]
         runner.run_tail_benchmark([{"name": name}], factories(s, hist_edges(s, seed)), out,
-                                  context_size=context, n_draws=n_draws, n_test=n_test, seed=seed)
+                                  context_size=context, n_resamples=n_resamples, n_test=n_test, seed=seed)
     frames = [pd.read_parquet(f) for f in (out / "raw").glob("*/*.parquet")]
     return pd.concat(frames, ignore_index=True)
 
 
 def summarize(df: pd.DataFrame, log) -> None:
     for ds, d in df.groupby("dataset"):
-        log(f"\n=== {ds}: mean over draws (SE over draws), n_draws = {d['fold'].nunique()} ===")
+        log(f"\n=== {ds}: mean over resamples (SE over resamples), n_resamples = {d['fold'].nunique()} ===")
         if "discrete_y" in d:
             log(f"discrete_y flagged: {bool(d['discrete_y'].any())}")
         cols = [c for c in COLS if c in d]
@@ -256,7 +256,7 @@ def summarize(df: pd.DataFrame, log) -> None:
                 o = mm.sort_values()
                 parts.append(f"{o.index[0]} (next {o.index[1]}, gap {o.iloc[1] - o.iloc[0]:.3g})")
             log(f"  {c:14s} " + " | ".join(parts))
-        log("\nPaired difference wrong - TRUE (same representation), mean over draws, t-stat, p (paired t):")
+        log("\nPaired difference wrong - TRUE (same representation), mean over resamples, t-stat, p (paired t):")
         rows = []
         for rep in ("q", "h"):
             base = d[d["model"] == f"TRUE_{rep}"].set_index("fold")
@@ -284,7 +284,7 @@ def summarize(df: pd.DataFrame, log) -> None:
                 rows.append(r)
         log(pd.DataFrame(rows).set_index("model").to_string())
         nonfin = {c: int((~np.isfinite(d[c].astype(float))).sum()) for c in cols}
-        log(f"\nNon-finite draw values per column: {nonfin}")
+        log(f"\nNon-finite resample values per column: {nonfin}")
 
 
 # ---------------------------------------------------------------------------
@@ -390,7 +390,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--n_test", type=int, default=tcfg.N_TEST)
-    ap.add_argument("--n_draws", type=int, default=5)
+    ap.add_argument("--n_resamples", type=int, default=5)
     ap.add_argument("--context_size", type=int, default=tcfg.CONTEXT_SIZE)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--n_rows", type=int, default=200_000, help="fresh test rows for the row-level stage")
@@ -409,27 +409,27 @@ def main():
     log(f"\n##### validate_tail_track {time.strftime('%Y-%m-%d %H:%M:%S')} {vars(a)}")
     if "pipeline" in stages:
         t0 = time.perf_counter()
-        df = stage_pipeline(a.out / "main", a.n_test, a.n_draws, a.context_size, a.seed, settings)
+        df = stage_pipeline(a.out / "main", a.n_test, a.n_resamples, a.context_size, a.seed, settings)
         log(f"\npipeline stage took {time.perf_counter() - t0:.0f}s")
         summarize(df, log)
     if "sparse" in stages:
-        # n_test = 5 000 with 1 000 training rows: about 5 test rows above max(y_train) per draw.
+        # n_test = 5 000 with 1 000 training rows: about 5 test rows above max(y_train) per resample.
         df = stage_pipeline(a.out / "sparse", 5000, 3, a.context_size, a.seed, settings[:1])
         cols = [c for c in COLS if c in df]
-        log("\n=== Sparse rule: n_test = 5000, NaN count per column over all (model, draw) rows ===")
+        log("\n=== Sparse rule: n_test = 5000, NaN count per column over all (model, resample) rows ===")
         log(json.dumps({c: int(df[c].isna().sum()) for c in cols}) + f"  rows: {len(df)}")
     if "rows" in stages:
         for name in settings:
             stage_rows(name, a.n_rows, a.context_size, a.seed, log)
     if "autorank" in stages:
-        # autorank needs at least 5 datasets; the by_draw copy treats each (setting, draw) as one.
-        by_draw = a.out / "by_draw"
-        by_draw.mkdir(exist_ok=True)
+        # autorank needs at least 5 datasets; the by_resample copy treats each (setting, resample) as one.
+        by_resample = a.out / "by_resample"
+        by_resample.mkdir(exist_ok=True)
         for f in (a.out / "main").glob("*.parquet"):
             d = pd.read_parquet(f)
             d["dataset"] = d["dataset"] + "_d" + d["fold"].astype(int).astype(str)
-            d.assign(fold=0).to_parquet(by_draw / f.name)
-        for tag, root in (("main", a.out / "main"), ("by_draw", by_draw)):
+            d.assign(fold=0).to_parquet(by_resample / f.name)
+        for tag, root in (("main", a.out / "main"), ("by_resample", by_resample)):
             res = subprocess.run([sys.executable, "autorank_leaderboard.py", "--output_dir", str(root)],
                                  capture_output=True, text=True)
             (a.out / f"autorank_{tag}.log").write_text(res.stdout + res.stderr)

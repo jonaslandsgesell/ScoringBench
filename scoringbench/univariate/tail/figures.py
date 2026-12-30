@@ -47,10 +47,10 @@ def design_panel(ax):
     for k, n in enumerate(["n = 500", "n = 1 000", "n = 10 000"]):
         x = 0.42 + k * 0.2
         for j in range(3):
-            box(ax, x + 0.012 * j, 0.40 - 0.022 * j, 0.16, 0.1, "" if j < 2 else f"{n}\n{tcfg.N_DRAWS} draws",
+            box(ax, x + 0.012 * j, 0.40 - 0.022 * j, 0.16, 0.1, "" if j < 2 else f"{n}\n{tcfg.N_RESAMPLES} resamples",
                 "#ffffff", ec=CTX, fs=8.5)
         arrow(ax, (0.71, 0.62), (x + 0.1, 0.505))
-    ax.text(0.71, 0.555, "--context_size n: draw n training rows", ha="center", fontsize=8.5, color=MUTE,
+    ax.text(0.71, 0.555, "--context_size n: sample n training rows", ha="center", fontsize=8.5, color=MUTE,
             bbox=dict(fc="white", ec="none", pad=1))
     box(ax, 0.42, 0.08, 0.58, 0.16, "thresholds from the training rows only:\nu = q0.99(y_train),  u = max(y_train),\n"
         "u(x) = q0.95 gradient boosting fitted to them", "#d6eaf8", fs=8.5)
@@ -97,7 +97,7 @@ def data_panel(ax, d="allstate_claims_severity", n=500, seed=42):
     ax.set_ylabel("P(Y > y)")
     ax.grid(True, color=RULE, lw=0.5)
     ax.legend(frameon=False, fontsize=8.5, loc="lower left")
-    ax.set_title(f"2. Example: one draw (n = {n}); {int((y_te > umax).sum())} test rows lie above the training max",
+    ax.set_title(f"2. Example: one resample (n = {n}); {int((y_te > umax).sum())} test rows lie above the training max",
                  loc="left", fontsize=11.5, fontweight="bold", color=INK)
 
 

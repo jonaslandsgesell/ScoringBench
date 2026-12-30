@@ -5,7 +5,7 @@ import pytest
 from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
-from scoringbench.univariate.tail.metrics import (atom_scores, calibration_errors, cpa, exceedance_brier, excess_crps, gini,
+from scoringbench.univariate.tail.metrics import (atom_scores, brier_curve, calibration_errors, elementary_quantile_scores, cpa, exceedance_brier, excess_crps, gini,
                                                   mean_scores, mixture_hill, orient, main_track_crts, pareto_log_loss,
                                                   survival_log_integral, tail_calibration, tail_scores,
                                                   tweedie_deviance, twcrps, twcrps_smooth, twcrts, var_es)
@@ -456,3 +456,107 @@ def test_mixture_hill_of_a_pareto_forecast_is_its_index(gamma):
     S, I = survival_log_integral(edges, probas, z)
     for p in (1e-2, 1e-3):
         assert mixture_hill(z, S[0], I[0], p) == pytest.approx(gamma, rel=0.02)
+
+
+def test_elementary_quantile_scores_integrate_to_the_pinball_loss():
+    rng = np.random.default_rng(5)
+    q, y, tau = rng.normal(size=50) * 3, rng.normal(size=50) * 3, 0.99
+    theta = np.linspace(-15, 15, 300_001)
+    got = elementary_quantile_scores(q, y, theta, tau).sum(axis=1) * (theta[1] - theta[0])
+    np.testing.assert_allclose(got, ((y < q) - tau) * (q - y), atol=1e-3)
+
+
+def test_brier_curve_integrates_to_the_twcrps():
+    rng = np.random.default_rng(6)
+    edges, probas = _hist(rng)
+    y, u = rng.normal(size=len(edges)) * 4, 0.5
+    z = np.linspace(u, max(edges.max(), y.max()) + 1.0, 200_001)
+    got = brier_curve(edges, probas, y, z).sum(axis=1) * (z[1] - z[0])
+    np.testing.assert_allclose(got, twcrps(edges, probas, y, np.full(len(y), u)), atol=1e-3)
+
+
+def test_regression_pickands_controls_for_scale():
+    from scoringbench.univariate.tail.conditional import fit_quantiles, mean_index, pickands
+
+    rng = np.random.default_rng(42)
+    x = rng.pareto(2.5, 60000) + 1
+    y = x * rng.exponential(size=len(x))
+    pooled = pickands(np.quantile(y, [.99, .995, .9975]))
+    xi = mean_index(fit_quantiles(x, y, rng.pareto(2.5, 10000)[:, None] + 1)[0])
+    assert abs(xi) < abs(pooled)
+
+
+def test_mean_index_averages_rowwise_after_rearrangement():
+    from scoringbench.univariate.tail.conditional import mean_index
+
+    q = np.array([[0., 0.], [1., 30.], [2., 10.]])
+    assert mean_index(q) == pytest.approx(.5)
+    q[2, 1] = 30.
+    with pytest.raises(ValueError, match="Nonpositive"):
+        mean_index(q)
+
+
+def test_tail_validation_targets_never_enter_either_fit(monkeypatch):
+    import pandas as pd
+    from scoringbench.univariate.tail import conditional
+
+    rng = np.random.default_rng(42)
+    monkeypatch.setattr(conditional.config, "N_TEST", 36000)
+    x = pd.DataFrame({"x": rng.normal(size=48000)})
+    y = pd.Series(rng.exponential(size=len(x)))
+    rows = np.random.default_rng(0).permutation(len(y))[36000:46000]
+    y.iloc[rows] = np.nan
+    train, target, valid = conditional.held_out_design(x, y)
+    assert np.isfinite(target).all()
+    assert len(valid) == 10000
+    q, fitted = conditional.fit_quantiles(train, target, valid)
+    assert q.shape == (3, 10000)
+    assert fitted.shape == (3, 36000)
+
+
+def test_weighted_quantile_fit_matches_resampled_rows():
+    from scoringbench.univariate.tail.conditional import weighted_fit
+
+    rng = np.random.default_rng(33)
+    x = np.column_stack((np.ones(1000), rng.normal(size=1000)))
+    y = x[:, 1] + rng.normal(size=len(x))
+    rows = rng.integers(len(y), size=len(y))
+    beta = weighted_fit(x, y, np.bincount(rows, minlength=len(y)), .01, y > np.quantile(y, .98))
+    full = weighted_fit(x[rows], y[rows], np.ones(len(rows)), .01, np.ones(len(rows), dtype=bool))
+    np.testing.assert_allclose(beta, full)
+
+
+def test_hurdle_levels_and_zero_spacings():
+    from scoringbench.univariate.tail.conditional import severity_levels, TAIL_PROBS
+
+    levels = severity_levels(np.array([0., .005, .01, .5]), TAIL_PROBS)
+    np.testing.assert_allclose(levels[:, -1], [.98, .99, .995])
+    np.testing.assert_allclose(levels[:, 2], [0., .5, .75])
+    np.testing.assert_array_equal(levels[1] > 0, [False, False, True, True])
+
+
+def test_hurdle_screen_refits_on_all_rows(monkeypatch):
+    from scoringbench.univariate.tail import conditional as c
+
+    parts = tuple(np.arange(start, start + 50) for start in (0, 50, 100))
+    y = np.arange(150) % 2
+    monkeypatch.setattr(c, "prepare", lambda X, target: (X, target, parts))
+    counts = []
+
+    def estimate(X, target, train, fit, val, seed):
+        for rows, source in zip((train, fit, val), parts):
+            assert len(rows) == len(source) and np.isin(rows, source).all()
+        counts.append(target[fit].sum())
+        return len(counts), len(val), int(target[fit].sum()), 0, 0
+
+    monkeypatch.setattr(c, "hurdle_estimate", estimate)
+    result = c.screen(None, y, index=5)
+    assert len(counts) == 200 and min(counts) < 25 < max(counts)
+    assert (result["xi"], result["lower"], result["upper"]) == (1, 11, 191)
+
+def test_hurdle_cutoff_counts_exact_zeros_only():
+    from scoringbench.univariate.tail.conditional import uses_hurdle
+
+    assert uses_hurdle([-1, 0] + [1] * 98)
+    assert not uses_hurdle([-1, 0] + [1] * 99)
+    assert not uses_hurdle([-1] * 40 + [1] * 60)

@@ -1,7 +1,7 @@
 """Tail track loop: small training contexts, one large fixed test set, tail scores.
 
 Per dataset, a seeded permutation fixes ``n_test`` test rows; the other rows are the pool.
-Each draw takes ``context_size`` pool rows as training data (stored as ``fold`` = draw index),
+Each resample takes ``context_size`` pool rows as training data (stored as ``fold`` = resample index),
 fits every model through :func:`cv.run_fold` and scores all test rows with :mod:`.metrics`.
 Thresholds come from the training rows only. Right tail: their q0.99 and u(x), a q0.95 gradient-boosting
 fit; left tail: their q0.01 and a q0.05 fit.
@@ -20,20 +20,16 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import KFold
 
 from . import config as tcfg
-from .metrics import (calibration_errors, exceedance_brier, excess_crps, fz0_shift, mean_scores, mixture_hill, orient, pareto_log_loss,
-                      survival_log_integral, tail_calibration, tail_scores)
+from .quantiles import ANCHORS, TARGETS, compare_quantiles
+from .spacings import LEVELS, mean_index
+from .metrics import (brier_curve, calibration_errors, elementary_quantile_scores, exceedance_brier, excess_crps, fz0_shift,
+                      conditional_pareto_logs, mean_scores, orient, tail_calibration,
+                      tail_scores, var_es)
 from ..cv import run_fold
-from ..datasets import load_dataset
+from .data import load_tail_dataset
 from ..discreteness import target_discreteness
 from ..results import save_fold_parquet
 from ..wrappers.base import DistributionPrediction
-
-
-def load_tail_dataset(ds: dict) -> tuple[pd.DataFrame, pd.Series]:
-    X, y = load_dataset({k: v for k, v in ds.items() if k != "drop"})
-    X = X.drop(columns=ds["drop"])
-    ok = np.isfinite(y.to_numpy(dtype=float))
-    return X[ok].reset_index(drop=True), y[ok].reset_index(drop=True)
 
 
 def reference_u(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame, q: float) -> np.ndarray:
@@ -59,7 +55,7 @@ def reference_u(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame, q:
 
 
 def tail_calibration_columns(cal: dict) -> dict[str, float]:
-    """tailcal_occurrence_<side>_<u> and tailcal_severity_<side>_<u> of one draw; NaN when fewer than
+    """tailcal_occurrence_<side>_<u> and tailcal_severity_<side>_<u> of one resample; NaN when fewer than
     MIN_EXCEEDANCES test rows lie beyond u."""
     out = {}
     for name, c in cal.items():
@@ -71,50 +67,65 @@ def tail_calibration_columns(cal: dict) -> dict[str, float]:
 
 
 def order_statistics(y: np.ndarray) -> dict | None:
-    """Thresholds t_k = Y_(N-k) and Hill estimates of the test outcomes at k = N · BO_K_FRACTIONS, with accumulators
-    for the forecasts; None when no t_k is positive (the normalized ratios Y/t need t > 0)."""
+    """Keep positive order thresholds with at least one strict exceedance."""
     ys = np.sort(y)[::-1]
-    ks = [k for k in (int(f * len(y)) for f in tcfg.BO_K_FRACTIONS) if ys[k] > 0]
-    if not ks:
+    ks = (int(f * len(y)) for f in tcfg.BO_K_FRACTIONS)
+    t = {k: ys[k] for k in ks if 0 < k < len(ys) and 0 < ys[k] < ys[0]}
+    if not t:
         return None
-    t = {k: float(ys[k]) for k in ks}
-    z = np.geomspace(min(t.values()) * 1e-3, ys[0] * 1e3, 800)   # wide enough to hold every forecast's quantiles
-    return {"t": t, "hill": {k: float(np.mean(np.log(ys[:k] / ys[k]))) for k in ks},
-            "n_above": {k: int((y > t[k]).sum()) for k in ks}, "z": z,
-            "S": np.zeros(len(z)), "I": np.zeros(len(z)), "crps": dict.fromkeys(ks, 0.0),
-            "brier": dict.fromkeys(ks, 0.0)}
+    return {"t": t, "n_above": {k: int((y > u).sum()) for k, u in t.items()},
+            "logs": dict.fromkeys(t, 0.0), "crps": dict.fromkeys(t, 0.0),
+            "brier": dict.fromkeys(t, 0.0)}
 
 
 def accumulate_order_statistics(os_: dict, edges, probas, y: np.ndarray) -> None:
-    """Add one chunk of test rows to the accumulators of :func:`order_statistics`."""
-    S, I = survival_log_integral(edges, probas, os_["z"])
-    os_["S"] += S.sum(axis=0)
-    os_["I"] += I.sum(axis=0)
+    """Accumulate row-wise scores at the same thresholds across all chunks."""
     for k, t in os_["t"].items():
         above = y > t
         if above.any():
-            os_["crps"][k] += float(excess_crps(edges[above] if np.ndim(edges) == 2 else edges, probas[above],
-                                                y[above], t).sum())
+            e = edges[above] if np.ndim(edges) == 2 else edges
+            p, observed = probas[above], y[above]
+            os_["logs"][k] += float(conditional_pareto_logs(e, p, observed, t).sum())
+            os_["crps"][k] += float(excess_crps(e, p, observed, t).sum())
         os_["brier"][k] += float(exceedance_brier(edges, probas, y, t).sum())
 
 
-def order_statistic_columns(os_: dict | None, n: int) -> dict[str, float]:
+def order_statistic_columns(os_: dict | None) -> dict[str, float]:
     """pareto_logs_right, owcrps_right and owcrps_brier_right, each the mean over the k of BO_K_FRACTIONS.
 
-    The CRPS and Brier sums are divided by the number of exceedances, a constant shared by all models, so that
+    The Pareto, CRPS and Brier sums are divided by the number of exceedances, a constant shared by all models, so that
     every k weighs alike.
     """
     if os_ is None:
         return {"pareto_logs_right": float("nan"), "owcrps_right": float("nan"), "owcrps_brier_right": float("nan")}
-    S, I = os_["S"] / n, os_["I"] / n
-    logs = [pareto_log_loss(mixture_hill(os_["z"], S, I, k / n), os_["hill"][k]) for k in os_["t"]]
+    logs = [os_["logs"][k] / os_["n_above"][k] for k in os_["t"]]
     crps = [os_["crps"][k] / os_["n_above"][k] for k in os_["t"]]
     both = [(os_["crps"][k] + os_["brier"][k]) / os_["n_above"][k] for k in os_["t"]]
     return {"pareto_logs_right": float(np.mean(logs)), "owcrps_right": float(np.mean(crps)),
             "owcrps_brier_right": float(np.mean(both))}
 
 
-def draw_thresholds(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame) -> dict[str, np.ndarray]:
+def murphy_grid(y: np.ndarray) -> np.ndarray:
+    """The thresholds theta of the Murphy diagrams: upper test-set quantiles, the same for every model and resample."""
+    return np.quantile(y, 1 - np.geomspace(0.05, 1 / len(y), tcfg.MURPHY_GRID))
+
+
+def accumulate_murphy(mur: dict, edges, probas, y: np.ndarray, quantiles: dict) -> None:
+    """Add one chunk of test rows to the sums of the elementary quantile scores and the Brier scores."""
+    for tau in tcfg.MURPHY_LEVELS:
+        mur[f"q{tau:g}"] += elementary_quantile_scores(quantiles[tau], y, mur["theta"], tau).sum(axis=0)
+    mur["brier"] += brier_curve(edges, probas, y, mur["theta"]).sum(axis=0)
+
+
+def murphy_columns(mur: dict, n: int) -> dict[str, float]:
+    """murphy_theta_<j>, murphy_q<level>_<j> and murphy_brier_<j>: the grid and the mean scores at each theta_j."""
+    out = {}
+    for key, v in mur.items():
+        out.update({f"murphy_{key}_{j}": float(x if key == "theta" else x / n) for j, x in enumerate(v)})
+    return out
+
+
+def resample_thresholds(X_ctx: pd.DataFrame, y_ctx: np.ndarray, X_test: pd.DataFrame) -> dict[str, np.ndarray]:
     n = len(X_test)
     return {"right_q99": np.full(n, np.quantile(y_ctx, 0.99)), "right_cond": reference_u(X_ctx, y_ctx, X_test, 0.95),
             "left_q01": np.full(n, np.quantile(y_ctx, 0.01)), "left_cond": reference_u(X_ctx, y_ctx, X_test, 0.05)}
@@ -145,14 +156,16 @@ def atom_intervals(y_ctx: np.ndarray) -> list[tuple[float, float]]:
     return out
 
 
-def _done_draws(output_dir: Path, model: str, ds_name: str) -> set[int]:
-    """Draws with a stored non-error row; error rows are run again."""
+def _done_resamples(output_dir: Path, model: str, ds_name: str) -> set[int]:
+    """Resamples with a stored non-error row; error rows are run again."""
     f = output_dir / "raw" / model / f"{ds_name}.parquet"
     if not f.exists():
         return set()
     df = pd.read_parquet(f)
     if "error" in df.columns:
         df = df[df["error"].isna()]
+    if not df.empty and "pinball_right_q0.99" not in df:
+        raise ValueError(f"{f} predates quantile scoring. Choose a fresh --output_dir.")
     return set(df["fold"].astype(int))
 
 
@@ -179,17 +192,25 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
         cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": []}
                for k in tcfg.CALIBRATION_THRESHOLDS}
         os_ = order_statistics(np.asarray(y_test, dtype=float))
+        levels = sorted(set(ANCHORS + TARGETS + LEVELS + tcfg.MURPHY_LEVELS))
+        quantiles = {tau: np.empty(len(y_test)) for tau in levels}
+        theta = murphy_grid(np.asarray(y_test, dtype=float))
+        mur = {"theta": theta, "brier": np.zeros(len(theta))} | {f"q{t:g}": np.zeros(len(theta)) for t in tcfg.MURPHY_LEVELS}
         for s in range(0, len(y_test), chunk):
             rows = slice(s, s + chunk)
             d = _rows(dist, rows)
             parts.append(tail_scores(d, y_test[rows], {k: thresholds[k][rows] for k in tcfg.SCORED_THRESHOLDS},
                                      shifts, sigmas, atoms))
             nat = d.native
+            for tau in levels:
+                quantiles[tau][rows] = var_es(nat.bin_edges, nat.probas, tau)[0]
             for k in tcfg.CALIBRATION_THRESHOLDS:
                 e, p, yy, uu = orient(nat.bin_edges, nat.probas, y_test[rows], thresholds[k][rows], k.split("_")[0])
                 sf, pit = tail_calibration(e, p, yy, uu)
                 cal[k]["expected"] += float(sf.sum())
                 cal[k]["pit"] += pit[~np.isnan(pit)].tolist()
+            accumulate_murphy(mur, nat.bin_edges, nat.probas, np.asarray(y_test[rows], dtype=float),
+                              {tau: quantiles[tau][rows] for tau in tcfg.MURPHY_LEVELS})
             if os_ is not None:
                 accumulate_order_statistics(os_, nat.bin_edges, nat.probas, np.asarray(y_test[rows], dtype=float))
         metrics = {k: float(np.mean(np.concatenate([p[k] for p in parts]))) for k in parts[0]}
@@ -203,7 +224,13 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
                 metrics[f"fz0_{side}"] = float("nan")
         metrics.update(mean_scores(y_test, np.asarray(dist.mean, dtype=float), mu_floor))
         metrics.update(tail_calibration_columns(cal))
-        metrics.update(order_statistic_columns(os_, len(y_test)))
+        metrics.update(order_statistic_columns(os_))
+        metrics.update(compare_quantiles(y_test, quantiles))
+        try:
+            metrics["conditional_xi_right"] = mean_index(np.stack([quantiles[tau] for tau in LEVELS]))
+        except ValueError:
+            metrics["conditional_xi_right"] = float("nan")
+        metrics.update(murphy_columns(mur, len(y_test)))
         return metrics, predict_time
     return evaluate
 
@@ -214,7 +241,7 @@ def run_tail_benchmark(
     output_dir: Path,
     *,
     context_size: int,
-    n_draws: int,
+    n_resamples: int,
     n_test: int,
     seed: int,
 ) -> None:
@@ -223,7 +250,7 @@ def run_tail_benchmark(
     sep = "=" * 70
     print(sep)
     print(f"ScoringBench tail track  |  {len(datasets)} datasets  |  {len(model_factories)} models  |  "
-          f"{context_size} training rows x {n_draws} draws, {n_test} test rows")
+          f"{context_size} training rows x {n_resamples} resamples, {n_test} test rows")
     print(sep)
     for ds in datasets:
         name = ds["name"]
@@ -236,17 +263,17 @@ def run_tail_benchmark(
         perm = np.random.default_rng(seed).permutation(len(y))
         test, pool = perm[:n_test], perm[n_test:]
         X_te, y_te = X.iloc[test].reset_index(drop=True), y_np[test]
-        for r in range(n_draws):
-            todo = {m: f for m, f in model_factories.items() if r not in _done_draws(output_dir, m, name)}
+        for r in range(n_resamples):
+            todo = {m: f for m, f in model_factories.items() if r not in _done_resamples(output_dir, m, name)}
             if not todo:
-                print(f"  draw {r}: all models present, skipping")
+                print(f"  resample {r}: all models present, skipping")
                 continue
             ctx = np.random.default_rng([seed, context_size, r]).choice(pool, context_size, replace=False)
             X_ctx, y_ctx = X.iloc[ctx].reset_index(drop=True), y_np[ctx]
-            thresholds = draw_thresholds(X_ctx, y_ctx, X_te)
+            thresholds = resample_thresholds(X_ctx, y_ctx, X_te)
             n_exc = {k: int(beyond(y_te, u, k).sum()) for k, u in thresholds.items()}
             atoms = atom_intervals(y_ctx)
-            print(f"\n  draw {r + 1}/{n_draws}  [{context_size} train / {n_test} test]  "
+            print(f"\n  resample {r + 1}/{n_resamples}  [{context_size} train / {n_test} test]  "
                   f"test rows beyond u: {n_exc}  atom intervals: {atoms}", flush=True)
             fold = run_fold(X_ctx, X_te, pd.Series(y_ctx), pd.Series(y_te), todo, seed,
                             score_density=score_density,

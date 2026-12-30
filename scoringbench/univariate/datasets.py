@@ -881,7 +881,15 @@ def _load_dataset_uncached(dataset_config: dict) -> tuple[pd.DataFrame, pd.Serie
             y = pd.to_numeric(y, errors='coerce')
 
     elif source == 'parquet':  # a local file: the features and the column ``target_col``
-        X = pd.read_parquet(dataset_config['path'])
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        table = pq.read_table(dataset_config['path'])
+        # Timestamp conversion to pandas can crash before categorical encoding.
+        for i, field in enumerate(table.schema):
+            if pa.types.is_timestamp(field.type):
+                table = table.set_column(i, field.name, table[i].cast(pa.string()))
+        X = table.to_pandas()
         y = X.pop(dataset_config['target_col'])
 
     elif source == 'pmlb':

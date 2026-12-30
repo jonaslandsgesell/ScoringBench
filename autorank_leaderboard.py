@@ -601,7 +601,11 @@ def main():
             try:
                 df = _with_amce(pd.read_parquet(os.path.join(root, entry)))
                 for k in df.select_dtypes(include=['number']).columns:
-                    if k not in ('fold', 'index'): discovered_metrics.add(k)
+                    # Rank calibration errors, not raw exceedance rates or shape diagnostics.
+                    if k in ("fold", "index", "conditional_xi_right", "evt_xi", "evt_flat_share"):
+                        continue
+                    if not k.removeprefix("evt_").startswith(("exceed_strict_", "exceed_inclusive_")):
+                        discovered_metrics.add(k)
             except Exception as exc:
                 logger.warning("Unable to discover metrics in %s: %s", entry, exc)
                 continue

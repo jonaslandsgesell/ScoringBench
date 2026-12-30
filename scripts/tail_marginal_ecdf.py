@@ -5,9 +5,9 @@ curves agree up to sampling noise. The plot marks the test tail regions (1 in 10
 1 in 10 000) with their test-row counts, and a pointwise 95% Clopper-Pearson band of the test curve.
 
   # per dataset, on a GPU node: fit every model on draw 0, save one sample per test row
-  python scripts/tail_marginal_ecdf.py sample --dataset_index 0 --output_dir output/output_tail_univariate_d1_n1000
+  python scripts/tail_marginal_ecdf.py sample --dataset_index 0 --output_dir output/output_tail_conditional_univariate_d1_n1000
   # locally: figures/marginal_ecdf.png ((y - median)^(1/3) axis) and figures/marginal_ecdf_linear.png
-  python scripts/tail_marginal_ecdf.py plot --output_dir output/output_tail_univariate_d1_n1000
+  python scripts/tail_marginal_ecdf.py plot --output_dir output/output_tail_conditional_univariate_d1_n1000
 """
 
 from __future__ import annotations

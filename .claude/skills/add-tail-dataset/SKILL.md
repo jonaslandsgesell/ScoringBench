@@ -1,6 +1,6 @@
 ---
 name: add-tail-dataset
-description: Add a regression dataset to the ScoringBench tail track (--track tailbench), or audit the ones it has. Checks first that the target has a heavy upper tail at the levels the track tests (extreme value index ξ > 0 in the top 1%, by two estimators valid for every sign of ξ) and refuses the dataset otherwise; then checks size and target leaks, adds it to scoringbench/univariate/tail/config.py, and updates the SLURM array, README tables and a smoke run. Use whenever the user wants to add, propose, replace or re-check a tail-track dataset, or asks whether a dataset is heavy-tailed enough for the tail track.
+description: Add a regression dataset to the ScoringBench tail track (--track tailbench), or audit the ones it has. Checks first that the target has a heavy upper tail at the levels the track tests (positive mean row-wise index by a held-out bootstrap screen) and refuses the dataset otherwise; then checks size and target leaks, adds it to scoringbench/univariate/tail/config.py, and updates the SLURM array, README tables and a smoke run. Use whenever the user wants to add, propose, replace or re-check a tail-track dataset, or asks whether a dataset is heavy-tailed enough for the tail track.
 argument-hint: <openml-id | parquet path> [target column]
 user-invocable: true
 ---
@@ -36,32 +36,22 @@ Rule out targets with no tail before running anything:
 From the repository root:
 
 ```bash
-.venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail_index.py --openml_id 42571
-.venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail_index.py --parquet data/x.parquet --target_col target
-.venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail_index.py --dataset_index      # audit every config entry
+PYTHONPATH=. .venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail_index.py --openml_id 42571
+PYTHONPATH=. .venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail_index.py --parquet data/x.parquet --target_col target
+PYTHONPATH=. .venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail_index.py --dataset_index      # audit every config entry
 ```
 
-It estimates ξ in the top 1% of the whole target, the levels above the track's `right_q99` threshold:
-- `xi4`: the generalized Pickands estimator with ratio 4 at s = 0.01 (Pickands 1975; Segers 2005).
-- `moment`: the moment estimator on the top 1% (Dekkers, Einmahl & de Haan 1989).
-
-Both are valid for every sign of ξ and come with a 90% bootstrap interval. The verdicts:
-- **HEAVY**: both lower bounds are above 0. Go on.
-- **NOT HEAVY**: stop, and tell the user why. A bound at or below 0 means an exponential tail (ξ ≈ 0, as in
-  `medical_charges`) or a bounded one. Two estimators that disagree point to a mixture of clusters (as in
-  `sgemm_gpu_kernel_runtime`).
-- **TOO FEW ROWS**: the check needs 30 rows beyond the 1 − 0.01/16 quantile, so at least 48 000 rows. Stop.
-
-`distinct_top1%` counts distinct values in the top 1%. A few hundred or fewer means ties (integer or rounded
-targets). Ties widen the intervals but do not bias them. Mention it in the README row.
-
-ξ ≥ 1 means an infinite mean, and ξ ≥ 1/2 an infinite variance. Such a dataset is allowed, but say in the
-README that its mean-based columns (Tweedie, FZ0) have no finite expectation there.
+Use --drop for leaks on new inputs. Only HEAVY passes the exploratory screen. Require a positive
+one-sided 95% lower bound from 199 pairs bootstrap draws. Refit all stages on each draw.
+The screen fits a hurdle model when at least 1% of the original targets are exactly zero.
+Keep the model type fixed in bootstrap draws. Report undefined draws. See the tail README.
+An inconclusive result leaves the tail unresolved.
 
 ## Step 4: Size and leaks
 
+- The screen needs at least 61,000 rows for separate boosting, regression and validation samples.
 - The runner needs `len(y) >= N_TEST + CONTEXT_SIZE` (51 000 rows at the defaults; `tail/config.py`). The OpenML
-  datasets have at least 160 000 rows, so that draws barely overlap; say so if a new one has fewer.
+  datasets have at least 160 000 rows, so that resamples barely overlap; say so if a new one has fewer.
 - Read the column list. Drop every column that contains the target (sums, repeat measurements, totals) or ids and
   free text, in the entry's `drop` list.
 
@@ -75,8 +65,8 @@ DATASETS += [{"name": "<name>", "id": <openml id>, "drop": [<leak columns>]}]
 # parquet: {"name": ..., "source": "parquet", "path": ..., "target_col": ..., "drop": [...]}
 ```
 
-Then update, in the same change:
-- `run_benchmark_tail.sbatch`: the dataset count and every `--array=0-<last index>`.
+The launcher evaluates all registered datasets by default. Update the following files.
+- `run_benchmark_tail.sbatch`: the dataset count and Slurm array bounds.
 - `scoringbench/univariate/tail/README.md`: the run commands (`--array`, "all N tail datasets"), the Design table
   row for the dataset group, and the row of the "Dataset selection" table with the check's numbers.
 - `scripts/fetch_tail_zero_inflated.sh`, if the indices of the zero-inflated datasets change.

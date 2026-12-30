@@ -107,7 +107,7 @@ def test_order_statistic_scores_prefer_the_truth(case):
             rows = slice(s, s + 2000)
             e = nat.bin_edges[rows] if np.ndim(nat.bin_edges) == 2 else nat.bin_edges
             accumulate_order_statistics(os_, e, nat.probas[rows], y[rows])
-        return order_statistic_columns(os_, len(y))
+        return order_statistic_columns(os_)
     truth, light = scores(case["truth"]), scores(case["wrong"]["too light"])
     for col in ("pareto_logs_right", "owcrps_right", "owcrps_brier_right"):
         assert np.isfinite(truth[col]) and truth[col] < light[col], (col, truth[col], light[col])
@@ -168,7 +168,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     X, y, _, _ = _data(eps, 30_000, 4)
     monkeypatch.setattr(runner, "load_tail_dataset", lambda ds: (X, pd.Series(y)))
     models = {"truth": lambda: _Known(eps, False), "light": lambda: _Known(eps, True)}
-    run = lambda: runner.run_tail_benchmark([{"name": "syn"}], models, tmp_path, context_size=1000, n_draws=2,
+    run = lambda: runner.run_tail_benchmark([{"name": "syn"}], models, tmp_path, context_size=1000, n_resamples=2,
                                             n_test=10_000, seed=0)
     run()
     df = {m: pd.read_parquet(tmp_path / "raw" / m / "syn.parquet") for m in models}
@@ -181,7 +181,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
         cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity") for t in ("right_q99", "left_q01")}
         assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
                              "pareto_logs_right", "owcrps_right", "owcrps_brier_right",
-                             "one_minus_cpa"} <= set(d.columns), m
+                             "conditional_xi_right", "one_minus_cpa"} <= set(d.columns), m
         assert {c for c in d.columns if c.startswith(("twcrps", "twcrts", "fz0", "tailcal"))} == tail | cal, m
         v = d[sorted(cal)].to_numpy()
         assert (np.isnan(v) | ((v >= 0) & (v <= 1))).all(), m
@@ -189,3 +189,34 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     assert (df["light"]["twcrps_right_q99_smooth"] > df["truth"]["twcrps_right_q99_smooth"]).all()
     run()                                                       # resume: nothing is scored again
     assert len(pd.read_parquet(tmp_path / "raw" / "truth" / "syn.parquet")) == 2
+
+def test_conditional_pareto_logs_tracks_covariates_and_cancels_zero_mass():
+    from scoringbench.univariate.tail.metrics import conditional_pareto_logs
+
+    levels = np.geomspace(1., 1e-9, 60)
+    shape = np.array([.3, .8])
+    edges = np.column_stack((np.zeros((2, 2)), levels ** -shape[:, None]))
+    y = np.exp(shape)
+    for p in (np.ones(2), np.array([.05, .32])):
+        mass = np.column_stack((1 - p, np.zeros(2), -np.diff(levels) * p[:, None]))
+        score = conditional_pareto_logs(edges, mass, y, 1.)
+        np.testing.assert_allclose(score, np.log(shape) + 1 + shape, atol=1e-5)
+        assert conditional_pareto_logs(edges[::-1], mass[::-1], y, 1.).mean() > score.mean()
+
+
+def test_pareto_logs_respects_ties_and_row_assignment(monkeypatch):
+    from scoringbench.univariate.tail import config
+
+    monkeypatch.setattr(config, "BO_K_FRACTIONS", (.5,))
+    y = np.array([1., 1., 1., 1., 1.1, 3.])
+    edges = np.column_stack((np.ones(6), [2., 2., 2., 2., 1.2, 7.]))
+    mass = np.ones((6, 1))
+
+    def score(e):
+        state = order_statistics(y)
+        for rows in (slice(0, 5), slice(5, 6)):
+            accumulate_order_statistics(state, e[rows], mass[rows], y[rows])
+        return order_statistic_columns(state)["pareto_logs_right"]
+
+    assert score(edges) < score(edges[[0, 1, 2, 3, 5, 4]])
+    assert order_statistics(np.ones(6)) is None

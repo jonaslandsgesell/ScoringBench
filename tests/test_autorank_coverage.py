@@ -190,3 +190,19 @@ def test_mean_std_ranking_ignores_dataset_without_any_value():
     ranked = rank_with_mean_std(raw, hib=False)
     assert ranked["model"].tolist() == ["low", "high"]
     assert ranked["n_datasets"].tolist() == [4, 4]
+
+
+def test_leaderboard_skips_conditional_index(tmp_path, monkeypatch):
+    import autorank_leaderboard as leaderboard
+
+    pd.DataFrame({"conditional_xi_right": [0.2], "crps": [1.0]}).to_parquet(tmp_path / "model.parquet")
+    ranked = []
+
+    def record_metric(root, metric, *, coverage_target):
+        ranked.append(metric)
+        return None, None
+
+    monkeypatch.setattr("sys.argv", ["autorank_leaderboard.py", "--output_dir", str(tmp_path)])
+    monkeypatch.setattr(leaderboard, "load_metric_matrix", record_metric)
+    leaderboard.main()
+    assert ranked == ["crps"]

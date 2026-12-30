@@ -3,18 +3,18 @@
 The main ScoringBench track scores the whole predictive distribution. This track asks one narrower question: **given n training rows, does a model predict tail events beyond what those rows can show, at levels where the test set can check the answer?**
 
 ```bash
-# all 10 tail datasets, the default model line-up (config.MODELS), n = 1000 training rows, 10 draws
+# all 10 tail datasets, the default model line-up (config.MODELS), n = 1000 training rows, 5 resamples
 python run_bench_regression.py --track tailbench --context_size 1000
-python run_bench_regression.py --track tailbench --lite            # 2 draws, 5 000 test rows
+python run_bench_regression.py --track tailbench --lite            # 2 resamples, 5 000 test rows
 python run_bench_regression.py --track tailbench --models tabpfn_v3_5 catboost_quantile
-sbatch --array=0-9 run_benchmark_tail.sbatch                       # one SLURM task per dataset
+sbatch run_benchmark_tail.sbatch                       # one SLURM task per dataset
 bash scripts/fetch_tail_zero_inflated.sh                           # once: builds datasets 5 to 9
 
 # rank with the normal leaderboard script
-python autorank_leaderboard.py --output_dir output/output_tail_univariate_d1_n1000
+python autorank_leaderboard.py --output_dir output/output_tail_conditional_univariate_d1_n1000
 ```
 
-Results go to `output/output_tail_univariate_d1_n{n}/raw/{model}/{dataset}.parquet`, one row per (model, draw), with the draw index in `fold`. This is the main track's layout, so `autorank_leaderboard.py` ranks every tail score as it ranks the main-track scores. Lower is better for every column. Every column that looks at one tail says which: `_right` for the tail above the threshold, `_left` for the tail below it.
+Results go to `output/output_tail_conditional_univariate_d1_n{n}/raw/{model}/{dataset}.parquet`, one row per (model, resample), with the resample index in `fold`. This is the main track's layout, so `autorank_leaderboard.py` ranks every tail score as it ranks the main-track scores. The leaderboard excludes the conditional tail index because it has no preferred direction. Every column that looks at one tail says which: `_right` for the tail above the threshold, `_left` for the tail below it.
 
 ![How the tail track works: small training sets, a large fixed test set, tail events beyond the training range](figures/how_it_works.png)
 
@@ -30,47 +30,115 @@ This track turns the ratio around: a small training set (n = 500, 1 000 or 10 00
 
 | setting | value | where |
 |---|---|---|
-| datasets | 5 OpenML regression datasets with heavy upper tails and ≥ 160 000 rows: Allstate claims, Twitter buzz, NYC taxi tips, UK air PM10, airline departure delay (signed) | `config.DATASETS` 0–4 |
-| zero-inflated datasets | 5 claim and damage datasets of TabArena v0.2 from public sources, 68–96% zeros: NOAA storm event damage (NCEI), French motor personal line freMPL5–9 (CASdatasets), pricing games 2017 (CASdatasets) and 2016 (freakonometrics), Australian vehicle insurance 2004–05 (CRAN insuranceData). Built with [data-foundry](https://github.com/TabArena/data-foundry) by `scripts/fetch_tail_zero_inflated.sh`; the target is data-foundry's (often a claim cost per year of exposure), the exposure weight is not used | `config.DATASETS` 5–9 |
+| candidates | 5 OpenML regression datasets with ≥ 160 000 rows: Allstate claims, Twitter buzz, NYC taxi tips, UK air PM10, airline departure delay (signed) | `config.DATASETS` 0–4 |
+| zero-inflated candidates | 5 claim and damage datasets of TabArena v0.2 from public sources, 68–96% zeros: NOAA storm event damage (NCEI), French motor personal line freMPL5–9 (CASdatasets), pricing games 2017 (CASdatasets) and 2016 (freakonometrics), Australian vehicle insurance 2004–05 (CRAN insuranceData). Built with [data-foundry](https://github.com/TabArena/data-foundry) by `scripts/fetch_tail_zero_inflated.sh`; the target is data-foundry's (often a claim cost per year of exposure), the exposure weight is not used | `config.DATASETS` 5–9 |
 | dropped columns | target leaks (taxi `total_amount`) and free-text ids | `config.DATASETS` |
-| tail check | every dataset has a heavy upper tail at the levels the track tests (see below) | `.claude/skills/add-tail-dataset` |
+| tail check | conditional regression screen (see below) | `.claude/skills/add-tail-dataset` |
 | test set | 50 000 rows, fixed per dataset by a seeded permutation; never in any training set | `--n_test` |
-| training set | n rows drawn from the other rows, one fresh draw per `fold` | `--context_size`, `--n_draws` (10) |
-| models | `tabpfn_v4_api`, `tabpfn_v3_5`, `tabiclv2`, `catboost_quantile`, `ngboost_gaussian`; any `MODELS` key works | `config.MODELS`, `--models` |
+| training set | n rows drawn from the other rows, one fresh resample per `fold` | `--context_size`, `--n_resamples` (5) |
+| models | `tabpfn_v4_api`, `tabpfn_v3_5`, `tabiclv2`, `catboost_quantile`, `ngboost_gaussian`, `causilo_v1_5`, `kumo_tabular_large`; any `MODELS` key works | `config.MODELS`, `--models` |
 | prediction | the model's own `predict_distribution`, one call for all test rows; scored in chunks of 2 000 rows | `config.SCORE_CHUNK` |
 
-### Dataset selection: a heavy upper tail
+### Conditional tail screen
 
-The track is about heavy upper tails, so every dataset must show one at the levels the track tests: the top 1% of the target, the tail above `right_q99`. `.claude/skills/add-tail-dataset/scripts/check_tail_index.py` estimates the extreme value index ξ there with two estimators that are valid for every sign of ξ:
-- the generalized Pickands estimator (Pickands, 1975; Segers, 2005) with ratio 4 at s = 0.01: ξ₄ = log[(Q(1 − s/16) − Q(1 − s/4)) / (Q(1 − s/4) − Q(1 − s))] / log 4, from the empirical quantiles Q of the whole target;
-- the moment estimator of Dekkers, Einmahl & de Haan (1989) on the top 1%.
+Run the dataset screen independently from the repository root. It uses the target
+and covariates only. It needs no benchmark predictions, model API keys or paper files.
+The benchmark and leaderboard do not invoke the screen or read its output.
 
-Each gets a 90% bootstrap interval. A dataset is kept when both lower bounds are above 0. Requiring both estimators removes targets that are mixtures of clusters, where quantile spacings jump. On synthetic data with known ξ from −1/3 to 1 and 50 000 rows, ξ₄ is unbiased and its bootstrap interval covers the true value in 90–93% of runs. The check needs at least 30 rows beyond Q(1 − s/16), so at least 48 000 rows.
+```bash
+# Prepare the five TabArena datasets once, then generate Table 1 for all ten datasets.
+bash scripts/fetch_tail_zero_inflated.sh
+python -m scoringbench.univariate.tail.screen
 
-| dataset | ξ₄ (90% interval) | moment (90% interval) | verdict |
-|---|---|---|---|
-| allstate_claims_severity | +0.12 [0.04, 0.19] | +0.22 [0.17, 0.27] | kept |
-| buzz_in_social_media_twitter | +0.39 [0.34, 0.43] | +0.45 [0.43, 0.47] | kept |
-| nyc_taxi_green_tip | +0.59 [0.54, 0.70] | +0.48 [0.46, 0.50] | kept |
-| ukair_pm10 | +0.45 [0.42, 0.53] | +0.32 [0.29, 0.34] | kept |
-| airlines_departure_delay | +0.13 [0.10, 0.17] | +0.23 [0.21, 0.26] | kept |
-| noaa_storm_events_damage | +1.45 [1.37, 1.59] | +1.51 [1.48, 1.54] | kept |
-| frempl_french_motor_personal_line | +0.79 [0.60, 0.90] | +0.84 [0.77, 0.90] | kept |
-| pricing_game_2017_french_mtpl | +0.21 [0.04, 0.31] | +0.46 [0.35, 0.51] | kept |
-| pricing_game_2016_french_fleet | +0.43 [0.31, 0.58] | +0.46 [0.41, 0.51] | kept |
-| australian_vehicle_insurance_2004_2005 | +1.07 [0.79, 1.34] | +1.03 [0.93, 1.10] | kept |
-| sgemm_gpu_kernel_runtime | +0.70 [0.66, 0.75] | +0.00 [−0.03, 0.04] | dropped: runtimes form clusters, the estimators disagree |
-| rossmann_store_sales | +0.04 [−0.00, 0.07] | −0.01 [−0.02, 0.01] | dropped: exponential tail |
-| medical_charges | −0.02 [−0.10, 0.05] | +0.05 [0.00, 0.10] | dropped: exponential tail |
+# Screen one new dataset in a separate output directory.
+python -m scoringbench.univariate.tail.screen --openml_id 42571 --output_dir output/check_openml
+python -m scoringbench.univariate.tail.screen --parquet data/x.parquet --target_col target --output_dir output/check_x
+```
 
-ξ ≥ 1 (NOAA, Australian vehicle insurance) means an infinite mean, and ξ ≥ 1/2 an infinite variance. On such datasets the expected values of the Tweedie deviances and FZ0 are infinite or their test-set means converge slowly; read those columns with care there.
+The default output directory is `output/tail_screen`. The file `refit_intervals.csv` contains
+the estimates, intervals, hurdle indicator, eligible counts and descriptive screen status.
+The LaTeX table `dataset_table.tex` references the paper's equation and appendix labels.
+Use `--drop` to remove target leaks. Use `--dataset_index 2 5` for a subset of registered datasets.
 
-Thresholds come from the training rows of each draw only, and are the same for every model. Each is named `<side>_<u>`:
+For parallel refits, run disjoint ranges in the same output directory. Draw 0 is the point
+estimate. Draws 1 through 199 are bootstrap refits. The stop index is exclusive.
+
+```bash
+python -m scoringbench.univariate.tail.screen --dataset_index 2 --draw_range 0 100 --output_dir output/check_nyc
+python -m scoringbench.univariate.tail.screen --dataset_index 2 --draw_range 100 200 --output_dir output/check_nyc
+python -m scoringbench.univariate.tail.screen --dataset_index 2 --summarize --output_dir output/check_nyc
+```
+
+Use a fresh directory when changing the input data or model specification.
+The summary rejects missing or duplicate draws. The default benchmark always covers all ten datasets.
+
+The conditional tail index estimate $\widehat{\xi}$ in Equation (2) averages over
+$m$ eligible validation rows. Let $\hat q_{a,i}$ be the fitted conditional quantile
+at level $a$ for row $i$ after sorting the three predictions within that row.
+
+$$
+\widehat{\xi} = \frac{1}{m}\sum_{i=1}^{m}
+\log_2\left(\frac{\hat q_{0.9975,i}-\hat q_{0.995,i}}
+{\hat q_{0.995,i}-\hat q_{0.99,i}}\right).
+\tag{2}
+$$
+
+Pooled Pickands can mistake scale variation across covariates for heavy conditional tails.
+[Regression Pickands](https://arxiv.org/pdf/1612.06850#page=16) averages fitted quantiles
+before computing the log spacing ratio, while Equation (2) averages the row-wise log ratios.
+
+A permutation with seed 0 reserves 50,000 rows for linear quantile regression and 10,000
+disjoint validation rows. On the remaining rows, fit two HistGradientBoostingRegressor
+models with quantile loss at 95% and 99% and random state 0. Standardize their predictions
+using regression-sample means and standard deviations. Fit linear quantile regressions with
+an intercept at 99%, 99.5% and 99.75%. All 10,000 validation rows enter
+Equation (2) for unstarred datasets. Neither fit uses validation targets.
+
+**Hurdle correction for zero inflation.** The eight datasets marked \* have at least 1% exact zeros and use a
+[hurdle model](https://pmc.ncbi.nlm.nih.gov/articles/PMC9640181/) to supply the quantiles
+in Equation (2). Estimate $p_i=P(Y>0\mid X=x_i)$ with a histogram gradient boosting
+classifier on all boosting rows. Fit the severity boosters and linear quantile regressions
+on log positive outcomes only. For $a\leq 1-\hat p_i$, set $\hat q_{a,i}=0$.
+Otherwise interpolate the predicted log severity quantiles at $1-(1-a)/\hat p_i$
+and exponentiate. For example, a zero probability of 0.5 maps the full 99th percentile
+to the 98th percentile among positive outcomes. Keep rows with one zero quantile.
+Require $\hat p_i>0.005$ so the upper two quantiles are positive.
+For signed targets the offset includes all nonpositive outcomes. If the first quantile
+could be nonpositive, distinguish negative values from zeros with a classifier fitted on
+nonpositive training rows. Exclude rows with estimated negative probability at least 0.99.
+Select the model type before resampling. The 1% rule is separate from the training-sample
+threshold for the atom Brier and log scores.
+
+Resample all rows independently within each split, including zeros. In each of 199 draws,
+refit all models and recompute the eligible validation rows. For the nominal 90% interval
+take ranks 10 and 190. Place undefined draws at the adverse extreme for each endpoint.
+HEAVY labels a positive lower bound without multiplicity adjustment. This is a descriptive
+filter at fixed quantile levels. It assumes independent rows and does not establish a
+positive limiting tail index. The screen does not restrict the benchmark.
+
+| dataset | Conditional tail index $\widehat{\xi}$ | 90% interval | undefined draws |
+|---|---:|---:|---:|
+| allstate_claims_severity | 0.004 | [-0.433, 0.359] | 0 |
+| buzz_in_social_media_twitter\* | 0.683 | [0.023, 0.742] | 0 |
+| nyc_taxi_green_tip\* | 0.709 | [0.354, 0.988] | 0 |
+| ukair_pm10 | 0.368 | [-0.139, 0.615] | 0 |
+| airlines_departure_delay\* | 0.154 | [-0.037, 0.306] | 0 |
+| noaa_storm_events_damage\* | 0.989 | [0.828, 1.178] | 0 |
+| frempl_french_motor_personal_line\* | 0.836 | [0.623, 0.997] | 0 |
+| pricing_game_2017_french_mtpl\* | 0.005 | [-0.057, 0.262] | 0 |
+| pricing_game_2016_french_fleet\* | 0.368 | [0.370, 0.542] | 0 |
+| australian_vehicle_insurance_2004_2005\* | 0.953 | [0.840, 1.070] | 1 |
+
+New runs store the same row-wise average of forecast indices as `conditional_xi_right`.
+A tie makes this diagnostic undefined. The leaderboard excludes it.
+Archived `pareto_logs_right` values used the marginal forecast mixture. Keep those runs separate from conditional scores. Aggregates cannot recover the row assignments.
+
+Thresholds come from the training rows of each resample only, and are the same for every model. Each is named `<side>_<u>`:
 - `right_q99` = q0.99(y_train): about 1% of the test rows lie above it. Scored and diagnosed.
 - `right_cond` = u(x): a q0.95 gradient-boosting fit to the training rows, shifted by the 0.95-quantile of its 5-fold out-of-fold residuals (conformalized quantile regression, Romano, Patterson & Candès, 2019). About 5% of the test rows lie above it. Without the shift, 12–14% did. Scored only.
 - `left_q01` = q0.01(y_train) and `left_cond` = the same construction at q = 0.05: the mirror images for the tail below u.
 
-A threshold score is set to NaN for a draw when fewer than 20 test rows lie beyond that threshold (`config.MIN_EXCEEDANCES`), `fz0_right` when fewer than 20 lie above `right_q99`, and `fz0_left` when fewer than 20 lie below `left_q01`. The leaderboard then leaves that dataset out of that score for every model.
+A threshold score is set to NaN for a resample when fewer than 20 test rows lie beyond that threshold (`config.MIN_EXCEEDANCES`), `fz0_right` when fewer than 20 lie above `right_q99`, and `fz0_left` when fewer than 20 lie below `left_q01`. The leaderboard then leaves that dataset out of that score for every model.
 
 The track reuses the main track's code: `datasets.load_dataset`, the wrappers and `DistributionPrediction`, `cv.run_fold` (imputation, categorical handling, timing, error records), `discreteness.target_discreteness`, `results.save_fold_parquet` and resume.
 
@@ -93,7 +161,7 @@ Each is computed on every test row. The scores are proper (or, for the mean, str
 | `tweedie_p0`, `tweedie_p1.2`, `tweedie_p1.5`, `tweedie_p1.8` | Tweedie deviance of the predicted mean (scoring function for the mean, see below) | the wrapper's `mean` | Jørgensen (1997); consistency: Gneiting (2011) |
 | `one_minus_gini`, `one_minus_cpa` | 1 − Gini score and 1 − coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions) | the wrapper's `mean` | Wüthrich (2023), Brauer & Wüthrich (2025); Gneiting & Walz (2022) |
 | `tailcal_occurrence_<side>_<u>`, `tailcal_severity_<side>_<u>` | occurrence and severity tail calibration errors at `right_q99` and `left_q01` (not proper scores, see below) | native | Allen, Koh, Segers & Ziegel (2025) |
-| `pareto_logs_right` | Pareto log score of the test set's normalized upper order statistics under the Pareto index γ of the forecast's marginal mixture (proper for γ only, see below) | native, Pareto pieces in the tail | Bladt & Øhlenschlæger (2026, Remark 3.1, first choice; Remark 4.9) |
+| `pareto_logs_right` | Row-wise Pareto log loss for strict exceedances at a shared threshold | native, Pareto pieces in the tail | Conditional adaptation of Bladt & Øhlenschlæger (2026) |
 | `owcrps_right` | outcome-weighted CRPS: CRPS of each row's forecast law of Y/t given Y > t, on the rows above t = Y_(N−k) (proper, blind to P(Y > t)) | native, Pareto pieces in the tail | Holzmann & Klar (2017, Thm. 3(i), eq. 11); Bladt & Øhlenschlæger (2026, Remarks 3.1 and 3.2) |
 | `owcrps_brier_right` | `owcrps_right` plus the Brier score of the forecast P(Y > t) on every row (strictly locally proper) | native, Pareto pieces in the tail | Holzmann & Klar (2017, Thm. 3(ii), eq. 12) |
 
@@ -180,7 +248,7 @@ Scores rank models; they do not say how a model is wrong in the tail. The track 
 - **Occurrence ratio** (their eq. 11) = (test rows above u) / Σ (1 − F(u)) over all test rows. 1 is calibrated. Above 1, the model predicts too few exceedances; infinite means it puts no mass above u at all.
 - **Severity**: for the rows above u, the excess PIT (F(y) − F(u)) / (1 − F(u)) (their eq. 3 and Sec. 4.1) is uniform when severity is calibrated. A forecast with no mass above u gets excess PIT 1. Allen et al. plot it as a pp-plot and test it with a Kolmogorov–Smirnov test (Sec. 5); the track keeps the KS distance.
 
-Each draw gives two calibration errors per threshold, which the leaderboard ranks like the main track's `amce`. Both are 0 when calibrated and lie in [0, 1]. Mapping the ratio to an error is the track's convention, not the paper's:
+Each resample gives two calibration errors per threshold, which the leaderboard ranks like the main track's `amce`. Both are 0 when calibrated and lie in [0, 1]. Mapping the ratio to an error is the track's convention, not the paper's:
 - `tailcal_occurrence_<side>_<u>` = |O − E| / (O + E) = tanh(|log(O/E)| / 2), with O the observed and E the predicted number of exceedances, so O/E is the occurrence ratio. It is 1 for a model with no mass above u.
 - `tailcal_severity_<side>_<u>` = the KS distance of the excess PITs from uniform.
 
@@ -201,7 +269,12 @@ What the paper finds:
 
 How the track uses it: Bladt & Øhlenschlæger score a tail model on the normalized upper order statistics of the sample, Y_(N−i+1) / Y_(N−k) for i = 1..k, with a proper score against the model's tail law above Y_(N−k). The track follows them on the right tail, at k = N · {0.001, 0.002, 0.005, 0.01} (`BO_K_FRACTIONS`), and reports the mean over these k. With N = 50 000 test rows that is k = 50 to 500. The threshold t = Y_(N−k) is the (k+1)-th largest test outcome, and t > 0 is required.
 
-- `pareto_logs_right` is their first choice (Remark 3.1): the Pareto limit. Each model is reduced to one index γ: the Hill functional E[log(Y/q) | Y > q] of its marginal mixture over the test rows, at the mixture's own (1 − k/N)-quantile q. The normalized outcomes are scored with the Pareto log score, log γ + (1/γ + 1) · H, where H is the Hill estimate of the test set at k. The score is proper for γ and is minimized at γ = H (their Remark 4.9). It is not proper for the forecast: two models with the same marginal tail index get the same score, whatever they do with x.
+- `pareto_logs_right` uses each forecast's own survival function Sᵢ at the shared positive threshold t.
+  For each yᵢ > t, compute γᵢ = ∫ₜ^∞ Sᵢ(z) dz/z divided by Sᵢ(t). This is the forecast mean of log(Y/t) given Xᵢ and Y > t.
+  Score log γᵢ + (1 + 1/γᵢ) log(yᵢ/t). Average over strict exceedances, then over thresholds.
+  Skip thresholds with no strict exceedances. Use the existing floor γ = 0.001, including when a forecast has no support above t.
+  In a hurdle forecast the positive probability multiplies both terms in the ratio and cancels. No quantile offset is needed here.
+  Use the Brier component of `owcrps_brier_right` to assess exceedance probabilities.
 - `owcrps_right` is their second choice: the forecast's own tail above t, F^t, scored with the CRPS (Remark 3.2). It is the finite-threshold variant: it compares forecasts at the level t, so the punchline above does not apply to it. It is a finite-level target like twCRPS. See the next paragraphs for what it can and cannot see.
 - `owcrps_brier_right` adds the missing piece, see below.
 
@@ -222,9 +295,9 @@ Both CRPS columns divide by the number of exceedances. That number is the same f
 **The tail is read with Pareto pieces.** The native view is a histogram with uniform density inside each bin. In the tail, where bins span e.g. q0.995 to q0.999, that density puts extra mass at the far end of the bin. All three columns read S = 1 − F between two positive edges as a Pareto piece, S ∝ x^(−g), fitted to S at the two edges. The quantiles at the edges are unchanged. On the synthetic GPD(0.5) case, the true law's Hill functional is 0.51; the uniform-density histogram gives 0.58, the Pareto pieces 0.51. Below the first positive edge and in the last bin the histogram is kept.
 
 **Caveats.**
-- Their theory assumes i.i.d. data in the Fréchet domain and no covariates (Remark 4.6). The test rows have covariates; `pareto_logs_right` uses the marginal only.
+- [Bladt & Øhlenschlæger, Remark 8 of the preprint](https://arxiv.org/pdf/2603.24122#page=12) exclude covariate-dependent forecasts from their asymptotic theory. For fixed t and X, expected Pareto loss given an exceedance is minimized at the true conditional mean log excess subject to the floor. This does not establish full-distribution propriety or the same asymptotics for random order thresholds.
 - The CRPS of F^t has a finite mean only for γ < 1, and its test-set mean is asymptotically normal only for γ < 1/2. NOAA storm damage (ξ ≈ 1.45) and Australian vehicle insurance (ξ ≈ 1.05) are outside both; on these two read `owcrps_right` and `owcrps_brier_right` with care.
-- The columns are noisy at this k. On the synthetic data (GPD(0.5) and lognormal, 6 seeds each, 20 000 rows), the true law beats the too-light forecast in 12 of 12 runs on `owcrps_brier_right`, 10 of 12 on `pareto_logs_right` and 8 of 12 on `owcrps_right`. The margins are smaller than the spread between seeds.
+- Estimates at small k can vary substantially between samples. Compare models on the same test rows.
 - They are scores for γ and for the law above a random t, not for the whole forecast. Read them next to twCRPS, not instead of it.
 
 ## Why it scores finite levels and not the tail index
@@ -240,7 +313,7 @@ This holds for weighted rules too, and generalizes the result of Taillardat et a
 - exceedance probabilities and the conditional law above a fixed u, up to where the test set has outcomes;
 - (VaR, ES) at 0.99, which are jointly elicitable.
 
-The paper does not prescribe this design. It is our reading of where its negative result stops. `pareto_logs_right` is the one exception: it scores the Pareto limit of the normalized exceedances, where the index is a parameter (see [Scores on the upper order statistics](#scores-on-the-upper-order-statistics)).
+The conditional Pareto score targets the mean log excess at a finite threshold. It does not identify a limiting tail index.
 
 **Not elicitable does not mean not estimable.** Non-elicitability says only that no scoring function is minimized in expectation by the true tail index. It does not forbid a plug-in estimator that converges to it:
 - The Hill (1975) and Pickands (1975) estimators read the tail index from upper order statistics, or from a predictive distribution's quantiles at levels 1 − k/n, 1 − 2k/n, 1 − 4k/n. They converge in probability as n → ∞, k → ∞, k/n → 0. The Pickands estimator uses three upper quantiles at tail probabilities s, s/2, s/4: ξ̂ = log₂[(Q(1−s/4) − Q(1−s/2)) / (Q(1−s/2) − Q(1−s))]. It covers every sign of the index: heavy, exponential and bounded tails.
@@ -268,7 +341,7 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 - *Goal.* The m-out-of-n bootstrap estimates the sampling law of a statistic. The track evaluates a predictor: fit on the subsample, score on held-out rows. No rescaling by a convergence rate is needed, because the score is computed directly on data.
 - *Held-out rows.* The 50 000 test rows are disjoint from every training set. The bootstrap resamples the one sample it also evaluates on.
 - *The m/N condition still matters, for two reasons:*
-  - Draws overlap. Two draws share a fraction n/N of their rows, where N is the pool size (at least 110 000 rows here). At n ≤ 1 000 that is below 1%, so the 10 draws are close to independent.
+  - Resamples overlap. Two resamples share a fraction n/N of their rows, where N is the pool size (at least 110 000 rows here). At n ≤ 1 000 that is below 1%, so the 5 resamples are close to independent.
   - The test set must reach far beyond the training set. With 50 000 test rows, the test tail goes 100× past the training set's 1/n at n = 500, but only 5× at n = 10 000.
 
 ## Code
@@ -277,9 +350,9 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
 | `metrics.py` | `orient` (the reflection for the left tail), `twcrps`, `twcrps_smooth`, `twcrts`, `tail_calibration`, `relative_error`, `calibration_errors`, `survival_log_integral`, `mixture_hill`, `pareto_log_loss`, `excess_crps`, `exceedance_brier`, `var_es`, `fz0`, `main_track_crts`, `atom_scores`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
-| `runner.py` | split, draws, thresholds, one prediction per model scored in chunks, resume |
+| `runner.py` | split, resamples, thresholds, one prediction per model scored in chunks, resume |
 | `figures.py` | the three figures above (`python -m scoringbench.univariate.tail.figures`) |
-| `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, draw 0), then `plot --output_dir DIR` |
+| `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, resample 0), then `plot --output_dir DIR` |
 | `scripts/fetch_tail_zero_inflated.sh`, `scripts/export_data_foundry_tail.py` | download, build and export the zero-inflated datasets to `data/tail_zero_inflated/` |
 | `scripts/tail_crts_heavy_tails.py` | the figure in [CRTS under very heavy tails](#crts-under-very-heavy-tails): Pareto simulations, exact expected gaps and production `compute_crts` |
 | `tests/univariate/test_tail_metrics.py` | quadrature checks (twCRPS with indicator and smooth weight, right and left tail; twCRTS), agreement with `crps`, the order-statistic integrals and the Pareto log score, atom scores, closed forms, calibration, row slicing; Tweedie against sklearn, Gini and CPA against AUC, Spearman, the pairwise form and Gneiting & Walz Table 1 |
@@ -306,7 +379,6 @@ Simulated data from a Pareto law, P(Y > y) = y^(−a). Panels a and b show what 
 - Brier, G. (1950). Verification of forecasts expressed in terms of probability. *Monthly Weather Review* 78, 1–3.
 - Danielsson, J., de Haan, L., Peng, L. & de Vries, C. (2001). Using a bootstrap method to choose the sample fraction in tail index estimation. *J. Multivariate Anal.* 76, 226–248.
 - de Punder, R., Diks, C., Laeven, R. & van Dijk, D. (2023, rev. 2025). Localizing strictly proper scoring rules. Tinbergen Institute DP 2023-084/III; JASA (2026), doi:10.1080/01621459.2025.2576189.
-- Dekkers, A., Einmahl, J. & de Haan, L. (1989). A moment estimator for the index of an extreme-value distribution. *Ann. Statist.* 17, 1833–1855.
 - Diks, C., Panchenko, V. & van Dijk, D. (2011). Likelihood-based scoring rules for comparing density forecasts in tails. *J. Econometrics* 163, 215–230.
 - Fissler, T. & Ziegel, J. (2016). Higher order elicitability and Osband's principle. *Ann. Statist.* 44, 1680–1707.
 - Gneiting, T. (2011). Making and evaluating point forecasts. *JASA* 106, 746–762.

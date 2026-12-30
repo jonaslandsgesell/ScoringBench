@@ -42,7 +42,9 @@ class TabPFNClientWrapper(ProbabilisticWrapper):
         API token; defaults to the ``TABPFN_TOKEN`` environment variable.
     **kwargs
         Forwarded to ``tabpfn_client.TabPFNRegressor`` (e.g. ``n_estimators``,
-        ``thinking_effort``).
+        ``thinking_effort``). For ``v4_default``, each fit selects ``zero_inflated``
+        when all training targets are nonnegative and at least 1% are zero.
+        Pass ``presets=None`` to keep the checkpoint defaults.
 
     Thinking mode (``thinking_effort`` set or ``thinking_mode=True``): the server
     spends extra fit-time compute, and the fit runs as an async job (up to an
@@ -64,7 +66,7 @@ class TabPFNClientWrapper(ProbabilisticWrapper):
         self.kwargs = kwargs
         self._model = None
 
-    def _build_model(self, categorical_features_indices=None):
+    def _build_model(self, y, categorical_features_indices):
         import tabpfn_client
         from tabpfn_client import TabPFNRegressor
 
@@ -77,15 +79,19 @@ class TabPFNClientWrapper(ProbabilisticWrapper):
         tabpfn_client.set_access_token(token)
         kwargs = dict(self.kwargs)
         kwargs.setdefault("categorical_features_indices", categorical_features_indices)
+        if self.model_path == "v4_default" and "presets" not in kwargs:
+            if np.all(y >= 0) and np.mean(y == 0) >= 0.01:
+                kwargs["presets"] = "zero_inflated"
         return TabPFNRegressor(model_path=self.model_path, **kwargs)
 
     def fit(self, X, y) -> "TabPFNClientWrapper":
+        y = np.asarray(y, dtype=float)
         self._set_train_range(y)
         cat_idx = None
         if hasattr(X, "dtypes"):
             cat_idx = [i for i, d in enumerate(X.dtypes) if d == "category"] or None
-        self._model = self._build_model(cat_idx)
-        self._model.fit(X, np.asarray(y, dtype=float))
+        self._model = self._build_model(y, cat_idx)
+        self._model.fit(X, y)
         return self
 
     @property
