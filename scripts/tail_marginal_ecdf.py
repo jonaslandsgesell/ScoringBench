@@ -5,9 +5,9 @@ curves agree up to sampling noise. The plot marks the test tail regions (1 in 10
 1 in 10 000) with their test-row counts, and a pointwise 95% Clopper-Pearson band of the test curve.
 
   # per dataset, on a GPU node: fit every model on draw 0, save one sample per test row
-  python scripts/tail_marginal_ecdf.py sample --dataset_index 0 --output_dir output/output_tail_conditional_univariate_d1_n1000
+  python scripts/tail_marginal_ecdf.py sample --dataset_index 1 --output_dir output/output_tail_redraw_univariate_d1_n1000
   # locally: figures/marginal_ecdf.png ((y - median)^(1/3) axis) and figures/marginal_ecdf_linear.png
-  python scripts/tail_marginal_ecdf.py plot --output_dir output/output_tail_conditional_univariate_d1_n1000
+  python scripts/tail_marginal_ecdf.py plot --output_dir output/output_tail_redraw_univariate_d1_n1000
 """
 
 from __future__ import annotations
@@ -47,13 +47,11 @@ def sample_rows(edges, probas, rng: np.random.Generator) -> np.ndarray:
 def sample(ds: dict, models: list[str], out: Path, seed: int) -> None:
     from run_bench_regression import MODELS
     from scoringbench.univariate.cv import run_fold
-    from scoringbench.univariate.tail.runner import load_tail_dataset
+    from scoringbench.univariate.tail.runner import benchmark_split, load_tail_dataset
 
     X, y = load_tail_dataset(ds)
     y_np = y.to_numpy(dtype=float)
-    perm = np.random.default_rng(seed).permutation(len(y))   # the runner's test rows and draw 0
-    test, pool = perm[:tcfg.N_TEST], perm[tcfg.N_TEST:]
-    ctx = np.random.default_rng([seed, tcfg.CONTEXT_SIZE, 0]).choice(pool, tcfg.CONTEXT_SIZE, replace=False)
+    ctx, test = benchmark_split(len(y), tcfg.CONTEXT_SIZE, tcfg.N_TEST, seed, 0)
     X_te, y_te = X.iloc[test].reset_index(drop=True), y_np[test]
     X_ctx, y_ctx = X.iloc[ctx].reset_index(drop=True), y_np[ctx]
     d = out / "marginal" / ds["name"]

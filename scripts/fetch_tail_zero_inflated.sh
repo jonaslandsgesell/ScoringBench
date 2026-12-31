@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the 5 zero-inflated tail datasets (tail/config.py DATASETS, indices 5 to 9) from their public sources:
+# Build the 6 zero-inflated tail datasets (tail/config.py DATASETS, indices 5 to 10) from their public sources:
 # download the raw files, build them with data-foundry, export them to data/tail_zero_inflated/*.parquet.
 #
 #   bash scripts/fetch_tail_zero_inflated.sh [WORK_DIR]      # needs git, curl, uv
@@ -57,8 +57,12 @@ australian_vehicle_insurance_2004_2005() {
   rm -r insuranceData insuranceData_1.0.tar.gz
 }
 
+bemtpl97() {
+  get "P&Cdata.txt" "https://raw.githubusercontent.com/katrienantonio/PE-pricing-analytics/0b279c433de7c8ef46ebf0a33cd70ebd76d2af9e/data/P%26Cdata.txt"
+}
+
 NAMES=(noaa_storm_events_damage frempl_french_motor_personal_line pricing_game_2017_french_mtpl
-       pricing_game_2016_french_fleet australian_vehicle_insurance_2004_2005)
+       pricing_game_2016_french_fleet australian_vehicle_insurance_2004_2005 bemtpl97)
 for n in "${NAMES[@]}"; do
   echo "== $n"
   mkdir -p "$WH/$n"

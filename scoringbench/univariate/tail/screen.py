@@ -11,6 +11,7 @@ from . import conditional, config
 from .data import load_tail_dataset
 
 SOURCES = {
+    "bemtpl97": "Belgian MTPL",
     "noaa_storm_events_damage": "NOAA NCEI",
     "frempl_french_motor_personal_line": "CASdatasets",
     "pricing_game_2017_french_mtpl": "CASdatasets",
@@ -29,7 +30,8 @@ def table(data):
         r"\caption{Conditional tail index estimates at the three fixed levels in "
         r"\eqref{eq:mean-conditional-index}. $N$ counts all rows. The last column reports "
         r"nominal two-sided $90\%$ percentile intervals from 199 full refits. "
-        rf"Datasets marked $^{{*}}$ have at least ${pct:g}\%$ zeros and use the hurdle quantiles in "
+        r"Bold estimates pass the screen (unrounded lower endpoint above $0.05$). "
+        rf"Datasets marked $^{{*}}$ have at least ${pct:g}\%$ zeros in training and use the hurdle quantiles in "
         r"\cref{app:hurdle}.}",
         r"\label{tab:datasets}",
         r"\resizebox{\textwidth}{!}{%",
@@ -51,6 +53,8 @@ def table(data):
         if np.isfinite([row.lower, row.upper]).all():
             interval = f"$[{row.lower:.3f}, {row.upper:.3f}]$"
         estimate = f"${row.xi:.3f}$" if np.isfinite(row.xi) else "---"
+        if row.status == "HEAVY":
+            estimate = rf"$\mathbf{{{row.xi:.3f}}}$"
         fields = [name, row.source, f"{row.n:,}", rf"{row.zero_share * 100:.3f}\%", estimate, interval]
         lines.append(" & ".join(fields) + r" \\")
     lines.extend([r"\bottomrule", r"\end{tabular}}", r"\end{table}"])
@@ -125,7 +129,8 @@ def main():
         ds = dict(ds, drop=sorted(set(ds["drop"] + args.drop)))
         X, y = load_tail_dataset(ds)
         name = ds["name"]
-        folder = "mixture_refits" if conditional.uses_hurdle(y) else "refits"
+        train, _, _ = conditional.split_rows(len(y))
+        folder = "mixture_refits" if conditional.uses_hurdle(y.to_numpy()[train]) else "refits"
         directory = (args.refit_dir or args.output_dir) / folder
         if not args.summarize:
             directory.mkdir(parents=True, exist_ok=True)

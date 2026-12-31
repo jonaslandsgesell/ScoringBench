@@ -1,11 +1,4 @@
-"""Tail track loop: small training contexts, one large fixed test set, tail scores.
-
-Per dataset, a seeded permutation fixes ``n_test`` test rows; the other rows are the pool.
-Each resample takes ``context_size`` pool rows as training data (stored as ``fold`` = resample index),
-fits every model through :func:`cv.run_fold` and scores all test rows with :mod:`.metrics`.
-Thresholds come from the training rows only. Right tail: their q0.99 and u(x), a q0.95 gradient-boosting
-fit; left tail: their q0.01 and a q0.05 fit.
-"""
+"""Draw disjoint training and test rows for each fold and share them across models."""
 
 from __future__ import annotations
 
@@ -91,22 +84,20 @@ def accumulate_order_statistics(os_: dict, edges, probas, y: np.ndarray) -> None
 
 
 def order_statistic_columns(os_: dict | None) -> dict[str, float]:
-    """pareto_logs_right, owcrps_right and owcrps_brier_right, each the mean over the k of BO_K_FRACTIONS.
+    """pareto_logs_right and owcrps_brier_right, each the mean over the k of BO_K_FRACTIONS.
 
     The Pareto, CRPS and Brier sums are divided by the number of exceedances, a constant shared by all models, so that
     every k weighs alike.
     """
     if os_ is None:
-        return {"pareto_logs_right": float("nan"), "owcrps_right": float("nan"), "owcrps_brier_right": float("nan")}
+        return {"pareto_logs_right": float("nan"), "owcrps_brier_right": float("nan")}
     logs = [os_["logs"][k] / os_["n_above"][k] for k in os_["t"]]
-    crps = [os_["crps"][k] / os_["n_above"][k] for k in os_["t"]]
     both = [(os_["crps"][k] + os_["brier"][k]) / os_["n_above"][k] for k in os_["t"]]
-    return {"pareto_logs_right": float(np.mean(logs)), "owcrps_right": float(np.mean(crps)),
-            "owcrps_brier_right": float(np.mean(both))}
+    return {"pareto_logs_right": float(np.mean(logs)), "owcrps_brier_right": float(np.mean(both))}
 
 
 def murphy_grid(y: np.ndarray) -> np.ndarray:
-    """The thresholds theta of the Murphy diagrams: upper test-set quantiles, the same for every model and resample."""
+    """The thresholds theta of the Murphy diagrams: upper test-set quantiles, shared by all models within a resample."""
     return np.quantile(y, 1 - np.geomspace(0.05, 1 / len(y), tcfg.MURPHY_GRID))
 
 
@@ -156,7 +147,7 @@ def atom_intervals(y_ctx: np.ndarray) -> list[tuple[float, float]]:
     return out
 
 
-def _done_resamples(output_dir: Path, model: str, ds_name: str) -> set[int]:
+def _done_resamples(output_dir: Path, model: str, ds_name: str, split_id: str) -> set[int]:
     """Resamples with a stored non-error row; error rows are run again."""
     f = output_dir / "raw" / model / f"{ds_name}.parquet"
     if not f.exists():
@@ -166,6 +157,8 @@ def _done_resamples(output_dir: Path, model: str, ds_name: str) -> set[int]:
         df = df[df["error"].isna()]
     if not df.empty and "pinball_right_q0.99" not in df:
         raise ValueError(f"{f} predates quantile scoring. Choose a fresh --output_dir.")
+    if not df.empty and ("split_id" not in df or not df["split_id"].eq(split_id).all()):
+        raise ValueError(f"{f} uses a different split protocol. Choose a fresh --output_dir.")
     return set(df["fold"].astype(int))
 
 
@@ -235,6 +228,12 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
     return evaluate
 
 
+def benchmark_split(n: int, context_size: int, n_test: int, seed: int, fold: int):
+    """Key each split by fold so resuming or running models separately preserves pairing."""
+    perm = np.random.default_rng([seed, fold]).permutation(n)
+    return perm[n_test:n_test + context_size], perm[:n_test]
+
+
 def run_tail_benchmark(
     datasets: list[dict],
     model_factories: dict[str, Callable],
@@ -260,15 +259,14 @@ def run_tail_benchmark(
         if len(y) < n_test + context_size:
             raise ValueError(f"{name}: {len(y)} rows, need n_test + context_size = {n_test + context_size}")
         score_density = not target_discreteness(y_np, name=name)["is_discrete"]
-        perm = np.random.default_rng(seed).permutation(len(y))
-        test, pool = perm[:n_test], perm[n_test:]
-        X_te, y_te = X.iloc[test].reset_index(drop=True), y_np[test]
+        split_id = f"redraw:{seed}:{len(y)}:{context_size}:{n_test}"
         for r in range(n_resamples):
-            todo = {m: f for m, f in model_factories.items() if r not in _done_resamples(output_dir, m, name)}
+            todo = {m: f for m, f in model_factories.items() if r not in _done_resamples(output_dir, m, name, split_id)}
             if not todo:
                 print(f"  resample {r}: all models present, skipping")
                 continue
-            ctx = np.random.default_rng([seed, context_size, r]).choice(pool, context_size, replace=False)
+            ctx, test = benchmark_split(len(y), context_size, n_test, seed, r)
+            X_te, y_te = X.iloc[test].reset_index(drop=True), y_np[test]
             X_ctx, y_ctx = X.iloc[ctx].reset_index(drop=True), y_np[ctx]
             thresholds = resample_thresholds(X_ctx, y_ctx, X_te)
             n_exc = {k: int(beyond(y_te, u, k).sum()) for k, u in thresholds.items()}
@@ -280,5 +278,7 @@ def run_tail_benchmark(
                             evaluate=_evaluator(thresholds, {"right": fz0_shift(y_ctx), "left": fz0_shift(-y_ctx)},
                                                 smooth_sigmas(y_ctx), atoms, 1e-3 * float(np.mean(np.abs(y_ctx))),
                                                 n_exc, tcfg.SCORE_CHUNK))
+            for result in fold.values():
+                result["split_id"] = split_id
             save_fold_parquet(fold, output_dir, name, r)
     print(f"\n{sep}\nTail track complete. Results in: {output_dir}\n{sep}")

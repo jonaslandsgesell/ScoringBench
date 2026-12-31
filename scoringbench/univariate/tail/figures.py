@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
 
 from . import config as tcfg  # noqa: E402
-from .runner import load_tail_dataset  # noqa: E402
+from .runner import benchmark_split, load_tail_dataset  # noqa: E402
 
 OUT = Path(__file__).resolve().parent / "figures"
 INK, MUTE, RULE = "#191919", "#666666", "#d9d9d9"
@@ -38,8 +38,8 @@ def design_panel(ax):
     ax.set_xlim(-0.01, 1.02)
     ax.set_ylim(0, 1)
     ax.axis("off")
-    box(ax, 0.0, 0.83, 1.0, 0.1, "one dataset (all rows, permuted once with the seed)", "#eeeeee")
-    box(ax, 0.0, 0.62, 0.38, 0.12, f"test set: {tcfg.N_TEST:,} fixed rows\n(never seen by any model)".replace(",", " "),
+    box(ax, 0.0, 0.83, 1.0, 0.1, "one dataset (all rows, reshuffled for each split)", "#eeeeee")
+    box(ax, 0.0, 0.62, 0.38, 0.12, f"test set: {tcfg.N_TEST:,} rows\n(shared across models)".replace(",", " "),
         "#e3e3e3")
     box(ax, 0.42, 0.62, 0.58, 0.12, "pool: all other rows", "#d6eaf8")
     arrow(ax, (0.19, 0.83), (0.19, 0.74))
@@ -47,7 +47,7 @@ def design_panel(ax):
     for k, n in enumerate(["n = 500", "n = 1 000", "n = 10 000"]):
         x = 0.42 + k * 0.2
         for j in range(3):
-            box(ax, x + 0.012 * j, 0.40 - 0.022 * j, 0.16, 0.1, "" if j < 2 else f"{n}\n{tcfg.N_RESAMPLES} resamples",
+            box(ax, x + 0.012 * j, 0.40 - 0.022 * j, 0.16, 0.1, "" if j < 2 else f"{n}\nper split",
                 "#ffffff", ec=CTX, fs=8.5)
         arrow(ax, (0.71, 0.62), (x + 0.1, 0.505))
     ax.text(0.71, 0.555, "--context_size n: sample n training rows", ha="center", fontsize=8.5, color=MUTE,
@@ -59,7 +59,7 @@ def design_panel(ax):
         "predicts a distribution\nfor every test row\n\nscored on ALL test rows,\nnever only on y > u", "#fdebd0", fs=9)
     arrow(ax, (0.42, 0.40), (0.38, 0.33))
     arrow(ax, (0.42, 0.16), (0.38, 0.16))
-    ax.set_title("1. Design: small training sets, one large fixed test set", loc="left", fontsize=11.5,
+    ax.set_title("1. Design: small training sets, a fresh test set per split", loc="left", fontsize=11.5,
                  fontweight="bold", color=INK)
 
 
@@ -67,10 +67,9 @@ def data_panel(ax, d="allstate_claims_severity", n=500, seed=42):
     ds = next(x for x in tcfg.DATASETS if x["name"] == d)
     _, y = load_tail_dataset(ds)
     y = y.to_numpy(dtype=float)
-    perm = np.random.default_rng(seed).permutation(len(y))
-    test, pool = perm[:tcfg.N_TEST], perm[tcfg.N_TEST:]
+    ctx, test = benchmark_split(len(y), n, tcfg.N_TEST, seed, 0)
     y_te = y[test]
-    y_ctx = y[np.random.default_rng([seed, n, 0]).choice(pool, n, replace=False)]
+    y_ctx = y[ctx]
     grid = np.geomspace(np.quantile(y_te, 0.5), y_te.max() * 1.5, 120)
     # pointwise 90% band of the survival curve of a random n-row sample: n S_n(y) ~ Binomial(n, S(y)),
     # with S taken from the test rows

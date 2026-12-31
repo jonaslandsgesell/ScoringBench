@@ -475,17 +475,6 @@ def test_brier_curve_integrates_to_the_twcrps():
     np.testing.assert_allclose(got, twcrps(edges, probas, y, np.full(len(y), u)), atol=1e-3)
 
 
-def test_regression_pickands_controls_for_scale():
-    from scoringbench.univariate.tail.conditional import fit_quantiles, mean_index, pickands
-
-    rng = np.random.default_rng(42)
-    x = rng.pareto(2.5, 60000) + 1
-    y = x * rng.exponential(size=len(x))
-    pooled = pickands(np.quantile(y, [.99, .995, .9975]))
-    xi = mean_index(fit_quantiles(x, y, rng.pareto(2.5, 10000)[:, None] + 1)[0])
-    assert abs(xi) < abs(pooled)
-
-
 def test_mean_index_averages_rowwise_after_rearrangement():
     from scoringbench.univariate.tail.conditional import mean_index
 
@@ -496,34 +485,43 @@ def test_mean_index_averages_rowwise_after_rearrangement():
         mean_index(q)
 
 
-def test_tail_validation_targets_never_enter_either_fit(monkeypatch):
+def test_direct_quantiles_use_validation_for_stopping_and_hold_out_test_targets():
     import pandas as pd
-    from scoringbench.univariate.tail import conditional
+    from scoringbench.univariate.tail import conditional as c
 
     rng = np.random.default_rng(42)
-    monkeypatch.setattr(conditional.config, "N_TEST", 36000)
-    x = pd.DataFrame({"x": rng.normal(size=48000)})
+    x = pd.DataFrame({"x": rng.normal(size=3000)})
     y = pd.Series(rng.exponential(size=len(x)))
-    rows = np.random.default_rng(0).permutation(len(y))[36000:46000]
-    y.iloc[rows] = np.nan
-    train, target, valid = conditional.held_out_design(x, y)
-    assert np.isfinite(target).all()
-    assert len(valid) == 10000
-    q, fitted = conditional.fit_quantiles(train, target, valid)
-    assert q.shape == (3, 10000)
-    assert fitted.shape == (3, 36000)
+    train, valid, test = c.split_rows(len(y))
+    assert [len(train), len(valid), len(test)] == [2400, 300, 300]
+    np.testing.assert_array_equal(np.sort(np.r_[train, valid, test]), np.arange(len(y)))
+    baseline = next(c.refits(x, y, index=2, draws=[0]))
+    y.iloc[test] = 0
+    assert next(c.refits(x, y, index=2, draws=[0])) == baseline
+    X, target, _ = c.prepare(x, y)
+    q = np.stack(list(c.quantiles(X, target, train, valid, test, c.LEVELS)))
+    assert q.shape == (3, len(test))
+    assert baseline["xi"] == pytest.approx(c.mean_index(q))
+    expected = c.HistGradientBoostingRegressor(
+        loss="quantile", quantile=.995, random_state=0, early_stopping=True
+    ).fit(X[train], target[train], X_val=X[valid], y_val=target[valid])
+    np.testing.assert_allclose(q[1], expected.predict(X[test]))
 
 
-def test_weighted_quantile_fit_matches_resampled_rows():
-    from scoringbench.univariate.tail.conditional import weighted_fit
+def test_direct_hurdle_estimate_ignores_test_targets():
+    import pandas as pd
+    from scoringbench.univariate.tail import conditional as c
 
-    rng = np.random.default_rng(33)
-    x = np.column_stack((np.ones(1000), rng.normal(size=1000)))
-    y = x[:, 1] + rng.normal(size=len(x))
-    rows = rng.integers(len(y), size=len(y))
-    beta = weighted_fit(x, y, np.bincount(rows, minlength=len(y)), .01, y > np.quantile(y, .98))
-    full = weighted_fit(x[rows], y[rows], np.ones(len(rows)), .01, np.ones(len(rows), dtype=bool))
-    np.testing.assert_allclose(beta, full)
+    rng = np.random.default_rng(42)
+    x = pd.DataFrame({"x": rng.normal(size=5000)})
+    y = pd.Series(rng.exponential(size=len(x)) * rng.binomial(1, .2, size=len(x)))
+    train, _, test = c.split_rows(len(y))
+    result = next(c.refits(x, y, index=3, draws=[0]))
+    assert np.isfinite(result["xi"])
+    assert result["positive_fit"] == (y.iloc[train] > 0).sum()
+    assert result["eligible"] == len(test)
+    y.iloc[test] = -1
+    assert next(c.refits(x, y, index=3, draws=[0])) == result
 
 
 def test_hurdle_levels_and_zero_spacings():
@@ -538,20 +536,20 @@ def test_hurdle_levels_and_zero_spacings():
 def test_hurdle_screen_refits_on_all_rows(monkeypatch):
     from scoringbench.univariate.tail import conditional as c
 
-    parts = tuple(np.arange(start, start + 50) for start in (0, 50, 100))
+    parts = c.split_rows(150)
     y = np.arange(150) % 2
     monkeypatch.setattr(c, "prepare", lambda X, target: (X, target, parts))
     counts = []
 
-    def estimate(X, target, train, fit, val, seed):
-        for rows, source in zip((train, fit, val), parts):
+    def estimate(X, target, train, valid, test, seed):
+        for rows, source in zip((train, valid, test), parts):
             assert len(rows) == len(source) and np.isin(rows, source).all()
-        counts.append(target[fit].sum())
-        return len(counts), len(val), int(target[fit].sum()), 0, 0
+        counts.append(target[train].sum())
+        return len(counts), len(test), int(target[train].sum()), 0, 0
 
     monkeypatch.setattr(c, "hurdle_estimate", estimate)
     result = c.screen(None, y, index=5)
-    assert len(counts) == 200 and min(counts) < 25 < max(counts)
+    assert len(counts) == 200 and min(counts) < y[parts[0]].sum() < max(counts)
     assert (result["xi"], result["lower"], result["upper"]) == (1, 11, 191)
 
 def test_hurdle_cutoff_counts_exact_zeros_only():

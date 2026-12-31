@@ -41,15 +41,15 @@ PYTHONPATH=. .venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail
 PYTHONPATH=. .venv/bin/python .claude/skills/add-tail-dataset/scripts/check_tail_index.py --dataset_index      # audit every config entry
 ```
 
-Use --drop for leaks on new inputs. Only HEAVY passes the exploratory screen. Require a positive
-one-sided 95% lower bound from 199 pairs bootstrap draws. Refit all stages on each draw.
-The screen fits a hurdle model when at least 1% of the original targets are exactly zero.
+Use --drop for leaks on new inputs. Only HEAVY passes the exploratory screen. Require the unrounded lower
+endpoint of the 90% interval from 199 bootstrap draws to exceed 0.05. Refit all stages on each draw.
+The screen fits a hurdle model when at least 1% of the training targets are exactly zero.
 Keep the model type fixed in bootstrap draws. Report undefined draws. See the tail README.
 An inconclusive result leaves the tail unresolved.
 
 ## Step 4: Size and leaks
 
-- The screen needs at least 61,000 rows for separate boosting, regression and validation samples.
+- The screen uses an 80/10/10 split for training, validation and testing.
 - The runner needs `len(y) >= N_TEST + CONTEXT_SIZE` (51 000 rows at the defaults; `tail/config.py`). The OpenML
   datasets have at least 160 000 rows, so that resamples barely overlap; say so if a new one has fewer.
 - Read the column list. Drop every column that contains the target (sums, repeat measurements, totals) or ids and

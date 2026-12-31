@@ -109,7 +109,8 @@ def test_order_statistic_scores_prefer_the_truth(case):
             accumulate_order_statistics(os_, e, nat.probas[rows], y[rows])
         return order_statistic_columns(os_)
     truth, light = scores(case["truth"]), scores(case["wrong"]["too light"])
-    for col in ("pareto_logs_right", "owcrps_right", "owcrps_brier_right"):
+    assert set(truth) == {"pareto_logs_right", "owcrps_brier_right"}
+    for col in truth:
         assert np.isfinite(truth[col]) and truth[col] < light[col], (col, truth[col], light[col])
 
 
@@ -160,6 +161,19 @@ class _Known:
         return DistributionPrediction.from_multi_quantile(Q, LEVELS, train_range=self._train_range)
 
 
+def test_redraw_both_sets_per_fold():
+    from scoringbench.univariate.tail.runner import benchmark_split
+
+    train, test = benchmark_split(100, 10, 50, 42, 0)
+    other_train, other_test = benchmark_split(100, 10, 50, 42, 1)
+    assert len(set(train)) == 10 and len(set(test)) == 50
+    assert set(train).isdisjoint(test)
+    assert set(train) != set(other_train) and set(test) != set(other_test)
+    replay_train, replay_test = benchmark_split(100, 10, 50, 42, 1)
+    np.testing.assert_array_equal(replay_train, other_train)
+    np.testing.assert_array_equal(replay_test, other_test)
+
+
 def test_pipeline_end_to_end(tmp_path, monkeypatch):
     """run_tail_benchmark on synthetic data: the stored columns, the calibration record, resume."""
 
@@ -180,7 +194,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
                 + [("fz0", "")]}
         cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity") for t in ("right_q99", "left_q01")}
         assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
-                             "pareto_logs_right", "owcrps_right", "owcrps_brier_right",
+                             "pareto_logs_right", "owcrps_brier_right",
                              "conditional_xi_right", "one_minus_cpa"} <= set(d.columns), m
         assert {c for c in d.columns if c.startswith(("twcrps", "twcrts", "fz0", "tailcal"))} == tail | cal, m
         v = d[sorted(cal)].to_numpy()
@@ -188,7 +202,11 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
         assert d[["brier_atom", "log_atom"]].isna().all().all(), m   # continuous targets: no atom
     assert (df["light"]["twcrps_right_q99_smooth"] > df["truth"]["twcrps_right_q99_smooth"]).all()
     run()                                                       # resume: nothing is scored again
-    assert len(pd.read_parquet(tmp_path / "raw" / "truth" / "syn.parquet")) == 2
+    path = tmp_path / "raw" / "truth" / "syn.parquet"
+    assert len(pd.read_parquet(path)) == 2
+    df["truth"].drop(columns="split_id").to_parquet(path)
+    with pytest.raises(ValueError, match="different split protocol"):
+        run()
 
 def test_conditional_pareto_logs_tracks_covariates_and_cancels_zero_mass():
     from scoringbench.univariate.tail.metrics import conditional_pareto_logs

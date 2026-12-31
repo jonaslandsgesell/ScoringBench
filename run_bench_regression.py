@@ -14,7 +14,7 @@ Usage
     python run_bench_regression.py --seed 0 --sample_size 1000
     python run_bench_regression.py --models my_model_v1   # only these MODELS keys
 
-Tail track (small training sets, one large fixed test set, tail scoring rules):
+Tail track (small training sets, a fresh test set per split, tail scoring rules):
     python run_bench_regression.py --track tailbench --context_size 1000
     python run_bench_regression.py --track tailbench --lite   # 2 resamples, 5000 test rows
 """
@@ -49,15 +49,15 @@ def parse_args():
     p.add_argument(
         "--track", choices=["scoringbench", "tailbench"], default="scoringbench",
         help="scoringbench: K-fold CV on subsamples, all scoring rules. tailbench: "
-             "small training contexts, a large fixed test set, tail scoring rules "
+             "small training contexts, a fresh test set per split, tail scoring rules "
              "(see scoringbench/univariate/tail/).",
     )
     p.add_argument("--context_size", type=int, default=tail_cfg.CONTEXT_SIZE,
                    help="tailbench: training rows per resample")
     p.add_argument("--n_resamples", type=int, default=tail_cfg.N_RESAMPLES,
-                   help="tailbench: context resamples per dataset (stored as fold)")
+                   help="tailbench: train/test splits per dataset (stored as fold)")
     p.add_argument("--n_test", type=int, default=tail_cfg.N_TEST,
-                   help="tailbench: fixed test rows per dataset")
+                   help="tailbench: test rows per split")
     p.add_argument(
         "--lite", action="store_true",
         help="2-fold CV — quick smoke test over all datasets",
@@ -91,15 +91,15 @@ def run_tail_track(args):
     if unknown:
         print(f"Error: unknown --models {unknown}; available: {sorted(MODELS)}")
         sys.exit(1)
-    datasets = tail_cfg.DATASETS
+    indices = tail_cfg.BENCHMARK_INDICES
     if args.dataset_index is not None:
-        if not 0 <= args.dataset_index < len(datasets):
-            print(f"Error: --dataset_index {args.dataset_index} is out of range (0..{len(datasets) - 1})")
-            sys.exit(1)
-        datasets = [datasets[args.dataset_index]]
+        if args.dataset_index not in indices:
+            raise ValueError(f"Tail benchmark dataset IDs are {indices}. Use the standalone screen for candidates.")
+        indices = (args.dataset_index,)
+    datasets = [tail_cfg.DATASETS[i] for i in indices]
     n_resamples, n_test = (2, 5_000) if args.lite else (args.n_resamples, args.n_test)
     output_dir = (Path(args.output_dir) if args.output_dir else
-                  project_root / "output" / f"output_tail_conditional_univariate_d1_n{args.context_size}")
+                  project_root / "output" / f"output_tail_redraw_univariate_d1_n{args.context_size}")
     run_tail_benchmark(datasets, {m: MODELS[m] for m in names}, output_dir,
                        context_size=args.context_size, n_resamples=n_resamples, n_test=n_test, seed=args.seed)
 

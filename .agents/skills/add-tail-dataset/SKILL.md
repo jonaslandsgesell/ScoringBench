@@ -1,6 +1,6 @@
 ---
 name: add-tail-dataset
-description: Screen or add a regression dataset for the ScoringBench tail track.
+description: Screen or add a regression dataset using the ScoringBench tail track inclusion criterion.
 ---
 
 Read [the shared workflow](../../../.claude/skills/add-tail-dataset/SKILL.md).

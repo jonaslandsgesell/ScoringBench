@@ -23,12 +23,11 @@ k = N · BO_K_FRACTIONS with threshold t = Y_(N-k), the (k+1)-th largest test ou
 
 * ``pareto_logs_right``: score each strict exceedance y/t using the forecast's mean log excess
   conditional on that row's covariates and Y > t. The shared threshold is positive.
-* ``owcrps_right``: outcome-weighted CRPS (Holzmann & Klar 2017, eq. 11): on the rows above t, the CRPS of each
-  row's forecast law of Y/t given Y > t (:func:`excess_crps`), 0 elsewhere. Proper but blind to P(Y > t).
-* ``owcrps_brier_right``: the same plus the Brier score of P(Y > t) on every row (:func:`exceedance_brier`), their
-  eq. (12), which is strictly locally proper. Both are divided by the number of exceedances.
+* owcrps_brier_right combines the CRPS of Y/t conditional on Y > t for exceedances
+  with the Brier score of P(Y > t) on all rows (Holzmann & Klar 2017, eq. 12).
+  Divide the sum by the number of exceedances.
 
-All three read S = 1 - F as Pareto pieces between positive tail edges, not as the histogram's uniform density
+Both scores read S = 1 - F as Pareto pieces between positive tail edges, not as the histogram's uniform density
 (:func:`_tail_integrals`).
 
 On the predicted mean only (:func:`mean_scores`):
