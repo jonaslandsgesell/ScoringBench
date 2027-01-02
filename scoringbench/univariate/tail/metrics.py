@@ -19,23 +19,14 @@ Y -> -Y (:func:`orient`); its column name says ``left``.
   probabilities the forecast puts on the intervals.
 
 On the normalized upper order statistics of the test set (Bladt & Øhlenschlæger 2026), right tail only, at
-k = N · BO_K_FRACTIONS with threshold t = Y_(N-k), the (k+1)-th largest test outcome:
+k = floor(N · BO_K_FRACTIONS):
 
 * ``pareto_logs_right``: score each strict exceedance y/t using the forecast's mean log excess
-  conditional on that row's covariates and Y > t. The shared threshold is positive.
-* owcrps_brier_right combines the CRPS of Y/t conditional on Y > t for exceedances
-  with the Brier score of P(Y > t) on all rows (Holzmann & Klar 2017, eq. 12).
-  Divide the sum by the number of exceedances.
+  conditional on that row's covariates and Y > t. The shared threshold is the (k+1)-th largest outcome and must be positive.
+  Pareto log uses Pareto interpolation between positive tail edges.
 
-Both scores read S = 1 - F as Pareto pieces between positive tail edges, not as the histogram's uniform density
-(:func:`_tail_integrals`).
-
-On the predicted mean only (:func:`mean_scores`):
-
-* ``tweedie_p<p>``: Tweedie deviance, a Bregman score and so strictly consistent for the mean (Gneiting 2011).
-* ``one_minus_gini`` and ``one_minus_cpa``: rank diagnostics, NOT scoring functions; a monotone transform of
-  the mean leaves them unchanged, so they ignore calibration (Wüthrich 2023). Stored as 1 - value, so lower is
-  better, like every other column.
+* wscrps_right_q99 combines the original-scale conditional CRPS with the Brier score at
+  the training 99th percentile (Holzmann & Klar 2017, Example 5).
 """
 
 from __future__ import annotations
@@ -389,26 +380,25 @@ def conditional_pareto_logs(edges, probas, y, t):
     return pareto_log_loss(gamma[:, 0], np.log(y / t))
 
 
-def excess_crps(edges, probas, y: np.ndarray, t: float) -> np.ndarray:
-    """Per-row CRPS of the forecast's law of Y/t given Y > t at the outcome y/t, for rows with y > t.
-
-    CRPS(F^t, y/t) = (1/t) [∫_t^y (S(t) - S)^2 dz + ∫_y^∞ S^2 dz] / S(t)^2, with S read as in _tail_integrals.
-    A forecast without mass above t is a point mass at t, which costs (y - t)/t.
-    """
-    y = np.asarray(y, dtype=np.float64)
-    St, sl_t = (v[:, 0] for v in _tail_integrals(edges, probas, np.array([t]), 1, 0))
-    sl_y = _tail_integrals(edges, probas, y[:, None], 1, 0)[1][:, 0]
-    A_t = _tail_integrals(edges, probas, np.array([t]), 2, 0)[1][:, 0]
-    num = St ** 2 * (y - t) - 2 * St * (sl_t - sl_y) + A_t
-    with np.errstate(invalid="ignore", divide="ignore"):
-        out = np.where(St > 0, num / St ** 2, y - t) / t
-    return out
-
-
-def exceedance_brier(edges, probas, y: np.ndarray, t: float) -> np.ndarray:
-    """Per-row Brier score (1{y > t} - S(t))^2 of the forecast probability S(t) of exceeding t, S as in _tail_integrals."""
-    St = _tail_integrals(edges, probas, np.array([t]), 1, 0)[0][:, 0]
-    return ((np.asarray(y) > t) - St) ** 2
+def wscrps(edges, probas, y: np.ndarray, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return wsCRPS and a mask for rows without forecast mass strictly above r."""
+    p = np.asarray(probas, dtype=float)
+    e = np.broadcast_to(edges, (len(y), p.shape[1] + 1)).astype(float, copy=False)
+    clipped = np.maximum(e, r[:, None])
+    width = np.diff(e, axis=1)
+    # Zero-width bins are atoms. An atom exactly at the threshold stays outside the tail.
+    fraction = np.divide(np.diff(clipped, axis=1), width,
+                         out=(e[:, 1:] > r[:, None]).astype(float), where=width > 0)
+    tail = p * fraction
+    survival = tail.sum(axis=1) / p.sum(axis=1)
+    empty = survival == 0
+    above = y > r
+    score = (above - survival)**2
+    valid = above & ~empty
+    if valid.any():
+        score[valid] += twcrps(clipped[valid], tail[valid], y[valid], -np.inf)
+    score[above & empty] = np.nan
+    return score, empty
 
 
 CRTS_ALPHA = 1.01   # closest to the log score of the main track's orders; alpha = 2 is the Brier/CRPS end
@@ -464,6 +454,8 @@ def tail_scores(dist: DistributionPrediction, y: np.ndarray, thresholds: dict[st
     """
     nat = dist.native
     out = {"crps": twcrps(nat.bin_edges, nat.probas, y, -np.inf)}
+    out["wscrps_right_q99"], out["zero_tail_mass_right_q99"] = wscrps(
+        nat.bin_edges, nat.probas, y, thresholds["right_q99"])
     out.update(main_track_crts(nat, y))
     out.update(atom_scores(nat.bin_edges, nat.probas, y, atoms))
     for name, u in thresholds.items():

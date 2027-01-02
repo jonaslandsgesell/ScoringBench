@@ -151,9 +151,12 @@ Each is computed on every test row. The scores are proper (or, for the mean, str
 | `one_minus_gini`, `one_minus_cpa` | 1 − Gini score and 1 − coefficient of predictive ability of the predicted mean (rank diagnostics, not scoring functions) | the wrapper's `mean` | Wüthrich (2023), Brauer & Wüthrich (2025); Gneiting & Walz (2022) |
 | `tailcal_occurrence_<side>_<u>`, `tailcal_severity_<side>_<u>` | occurrence and severity tail calibration errors at `right_q99` and `left_q01` (not proper scores, see below) | native | Allen, Koh, Segers & Ziegel (2025) |
 | `pareto_logs_right` | Row-wise Pareto log loss for strict exceedances at a shared threshold | native, Pareto pieces in the tail | Conditional adaptation of Bladt & Øhlenschlæger (2026) |
-| `owcrps_brier_right` | the conditional severity CRPS plus the Brier score of the forecast P(Y > t) on every row (strictly locally proper) | native, Pareto pieces in the tail | Holzmann & Klar (2017, Thm. 3(ii), eq. 12) |
+| `wscrps_right_q99` | conditional CRPS plus Brier at the training 99th percentile | native histogram | Holzmann & Klar (2017, Example 5, eq. 13) |
+| `zero_tail_mass_right_q99` | fraction of forecasts with no mass above that threshold | native histogram | support diagnostic |
 
-**Threshold-weighted CRPS** (Gneiting & Ranjan, 2011):
+**Threshold-weighted CRPS** (Gneiting & Ranjan, 2011)
+
+[Holzmann & Klar (2017), equation (14) and Theorem 4](https://wwwalt.math.kit.edu/stoch/~klar/seite/veroeffentlichungen/media/weighted-scoring-rule-aoas-rev3.pdf#page=11) give propriety for measurable weights between zero and one. For one-sided indicators 1{z > u} and 1{z < u} the score is localizing and strictly locally proper. The upper-tail version is
 
     twCRPS(F, y) = ∫ (F(z) − 1{y ≤ z})² 1{z > u} dz
 
@@ -255,38 +258,28 @@ What the paper finds:
 - **Scale heterogeneity barely matters.** Multiplying each observation by a scale in [1, 2] (a trend or a periodic pattern, a stand-in for covariates) changes the score curves little (Sec. 5.2). The theory does not cover this case.
 - **Read the score over a stable range of k, not at one k.** On the USAutoBI bodily injury claims (n = 1 340) they average over k = 10 to n/10: γ = 0.8 and 1 tie for first, then 1.3, 0.5, 0.3. Split by attorney involvement, claims without an attorney favor γ = 0.5, a lighter tail.
 
-How the track uses it: Bladt & Øhlenschlæger score a tail model on the normalized upper order statistics of the sample, Y_(N−i+1) / Y_(N−k) for i = 1..k, with a proper score against the model's tail law above Y_(N−k). The track follows them on the right tail, at k = N · {0.001, 0.002, 0.005, 0.01} (`BO_K_FRACTIONS`), and reports the mean over these k. With N = 50 000 test rows that is k = 50 to 500. The threshold t = Y_(N−k) is the (k+1)-th largest test outcome, and t > 0 is required.
+How the track uses it: Bladt & Øhlenschlæger score a tail model on the normalized upper order statistics of the sample, Y_(N−i+1) / Y_(N−k) for i = 1..k, with a proper score against the model's tail law above Y_(N−k). The track follows them on the right tail, at k = N · {0.001, 0.002, 0.005, 0.01} (`BO_K_FRACTIONS`), and reports the mean over these k. With N = 50 000 test rows that is k = 50 to 500. For Pareto log, the threshold t = Y_(N−k) is the (k+1)-th largest test outcome, and t > 0 is required.
 
 - `pareto_logs_right` uses each forecast's own survival function Sᵢ at the shared positive threshold t.
   For each yᵢ > t, compute γᵢ = ∫ₜ^∞ Sᵢ(z) dz/z divided by Sᵢ(t). This is the forecast mean of log(Y/t) given Xᵢ and Y > t.
   Score log γᵢ + (1 + 1/γᵢ) log(yᵢ/t). Average over strict exceedances, then over thresholds.
   Skip thresholds with no strict exceedances. Use the existing floor γ = 0.001, including when a forecast has no support above t.
   In a hurdle forecast the positive probability multiplies both terms in the ratio and cancels. No quantile offset is needed here.
-  Use the Brier component of `owcrps_brier_right` to assess exceedance probabilities.
-- The conditional severity CRPS is their second choice: the forecast's own tail above t, F^t, scored with the CRPS (Remark 3.2). It is the finite-threshold variant: it compares forecasts at the level t, so the punchline above does not apply to it. It is a finite-level target like twCRPS. See the next paragraphs for what it can and cannot see.
-- `owcrps_brier_right` adds the missing piece, see below.
+  Use the Brier component of `wscrps_right_q99` to assess exceedance probabilities.
 
-**Outcome weighting versus threshold weighting.** Both put the weight w = 1{· > t} on the tail, in different places:
-- *Threshold-weighted* CRPS (Gneiting & Ranjan, 2011), the track's `twcrps`: the weight sits inside the integral, ∫ (F(z) − 1{y ≤ z})² w(z) dz. Every row is scored, with the forecast F itself.
-- *Outcome-weighted* CRPS (Holzmann & Klar, 2017, Thm. 3(i), eq. 11): the weight sits on the outcome, and the forecast is first conditioned on the weighted region: owCRPS(F, y) = w(y) · CRPS(F_w, y), with F_w the law of Y given Y > t. Rows with y ≤ t score 0 for every forecast. The name "outcome-weighted" is from later work (Allen, 2023); Holzmann & Klar write wCRPS.
-
-Weighting the outcome alone would be improper (the forecaster's dilemma). Conditioning the forecast on the same region makes it proper, but only *proportionally locally proper* (Holzmann & Klar, Thm. 1 and 3(i)): F_w depends on F above t only up to a constant. So owCRPS cannot see P(Y > t). A forecast with the right shape above t but twice the exceedance probability, or half, gets the true forecast's expected score. `test_only_the_brier_term_sees_the_exceedance_probability` checks this.
-
-**The fix: add a score for P(Y > t).** Holzmann & Klar (Thm. 2 and 3(ii)) add a strictly proper score s for the binary outcome 1{y > t} with the forecast probability P_F(Y > t), on every row. The sum is *strictly locally proper*: its expected score is optimal only if F is right on the whole region above t, both shape and mass. With the Brier score their eq. (12) reads
+**wsCRPS.** [Holzmann & Klar (2017), Example 5, equation (13)](https://wwwalt.math.kit.edu/stoch/~klar/seite/veroeffentlichungen/media/weighted-scoring-rule-aoas-rev3.pdf#page=11) score the conditional distribution F_t of Y given Y > t and the probability of exceeding t. Theorem 3 establishes strict local propriety for a fixed threshold with positive tail probabilities and finite first moments.
 
     wsCRPS(F, y; t) = 1{y > t} [F(t)² + CRPS(F_t, y)] + 1{y ≤ t} (1 − F(t))²
 
-`owcrps_brier_right` is this score, with the CRPS term on the y/t scale as in Bladt & Øhlenschlæger. The two terms then have different units, but scaling one term by a positive constant that is the same for every model keeps propriety. With the log score in place of the Brier score, the same construction gives the censored likelihood of Diks et al. (2011) (Holzmann & Klar, Example 3). For a one-sided weight 1{z > t}, the threshold-weighted CRPS is itself strictly locally proper (their Thm. 4).
+`wscrps_right_q99` fixes t at the 99th percentile of the training outcomes. It uses the native histogram on the original outcome scale and averages the score over all test rows. Only the Brier term contributes for y ≤ t. When y > t and F(t) = 1, the conditional CDF is undefined and the fold score is NaN. `zero_tail_mass_right_q99` reports the fraction of all rows with F(t) = 1. Rerun the tail track in a fresh output directory to obtain wsCRPS. Earlier fold summaries lack the conditional distributions needed to compute it.
 
-Both CRPS columns divide by the number of exceedances. That number is the same for every model, so it keeps propriety and makes each k weigh alike in the mean over k.
-
-**The tail is read with Pareto pieces.** The native view is a histogram with uniform density inside each bin. In the tail, where bins span e.g. q0.995 to q0.999, that density puts extra mass at the far end of the bin. All three columns read S = 1 − F between two positive edges as a Pareto piece, S ∝ x^(−g), fitted to S at the two edges. The quantiles at the edges are unchanged. On the synthetic GPD(0.5) case, the true law's Hill functional is 0.51; the uniform-density histogram gives 0.58, the Pareto pieces 0.51. Below the first positive edge and in the last bin the histogram is kept.
+**Pareto log interpolation.** The native view is a histogram with uniform density inside each bin. In the tail, where bins span e.g. q0.995 to q0.999, that density puts extra mass at the far end of the bin. Pareto log reads S = 1 − F between two positive edges as a Pareto piece, S ∝ x^(−g), fitted to S at the two edges. The quantiles at the edges are unchanged. On the synthetic GPD(0.5) case, the true law's Hill functional is 0.51; the uniform-density histogram gives 0.58, the Pareto pieces 0.51. Below the first positive edge and in the last bin the histogram is kept.
 
 **Caveats.**
 - [Bladt & Øhlenschlæger, Remark 8 of the preprint](https://arxiv.org/pdf/2603.24122#page=12) exclude covariate-dependent forecasts from their asymptotic theory. For fixed t and X, expected Pareto loss given an exceedance is minimized at the true conditional mean log excess subject to the floor. This does not establish full-distribution propriety or the same asymptotics for random order thresholds.
-- The CRPS of F^t has a finite mean only for γ < 1, and its test-set mean is asymptotically normal only for γ < 1/2. NOAA storm damage (ξ ≈ 1.45) and Australian vehicle insurance (ξ ≈ 1.05) are outside both; on these two read the conditional severity CRPS and `owcrps_brier_right` with care.
+- The CRPS of F^t has a finite mean only for γ < 1, and its test-set mean is asymptotically normal only for γ < 1/2. NOAA storm damage (ξ ≈ 1.45) and Australian vehicle insurance (ξ ≈ 1.05) are outside both; on these two read the conditional severity CRPS and `wscrps_right_q99` with care.
 - Estimates at small k can vary substantially between samples. Compare models on the same test rows.
-- They are scores for γ and for the law above a random t, not for the whole forecast. Read them next to twCRPS, not instead of it.
+- Pareto log evaluates mean log excess at random thresholds. wsCRPS evaluates the law above a threshold fixed before testing.
 
 ## Why it scores finite levels and not the tail index
 
@@ -337,7 +330,7 @@ Drawing n ≪ N rows and checking against the larger rest of the data is the sam
 | file | content |
 |---|---|
 | `config.py` | datasets, sizes, the default model line-up |
-| `metrics.py` | `orient` (the reflection for the left tail), `twcrps`, `twcrps_smooth`, `twcrts`, `tail_calibration`, `relative_error`, `calibration_errors`, `survival_log_integral`, `mixture_hill`, `pareto_log_loss`, `excess_crps`, `exceedance_brier`, `var_es`, `fz0`, `main_track_crts`, `atom_scores`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
+| `metrics.py` | `orient` (the reflection for the left tail), `twcrps`, `twcrps_smooth`, `twcrts`, `tail_calibration`, `relative_error`, `calibration_errors`, `survival_log_integral`, `mixture_hill`, `pareto_log_loss`, `wscrps`, `var_es`, `fz0`, `main_track_crts`, `atom_scores`, `tail_scores`, `tweedie_deviance`, `gini`, `cpa`, `mean_scores` |
 | `runner.py` | split, resamples, thresholds, one prediction per model scored in chunks, resume |
 | `figures.py` | the three figures above (`python -m scoringbench.univariate.tail.figures`) |
 | `scripts/tail_marginal_ecdf.py` | marginal tail calibration plot: test 1 − ECDF against 1 − ECDF of one predictive sample per test row. `sample --dataset_index i --output_dir DIR` (one dataset, resample 0), then `plot --output_dir DIR` |

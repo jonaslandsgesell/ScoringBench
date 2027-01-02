@@ -15,7 +15,7 @@ from sklearn.model_selection import KFold
 from . import config as tcfg
 from .quantiles import ANCHORS, TARGETS, compare_quantiles
 from .spacings import LEVELS, mean_index
-from .metrics import (brier_curve, calibration_errors, elementary_quantile_scores, exceedance_brier, excess_crps, fz0_shift,
+from .metrics import (brier_curve, calibration_errors, elementary_quantile_scores, fz0_shift,
                       conditional_pareto_logs, mean_scores, orient, tail_calibration,
                       tail_scores, var_es)
 from ..cv import run_fold
@@ -67,33 +67,24 @@ def order_statistics(y: np.ndarray) -> dict | None:
     if not t:
         return None
     return {"t": t, "n_above": {k: int((y > u).sum()) for k, u in t.items()},
-            "logs": dict.fromkeys(t, 0.0), "crps": dict.fromkeys(t, 0.0),
-            "brier": dict.fromkeys(t, 0.0)}
+            "logs": dict.fromkeys(t, 0.0)}
 
 
 def accumulate_order_statistics(os_: dict, edges, probas, y: np.ndarray) -> None:
-    """Accumulate row-wise scores at the same thresholds across all chunks."""
+    """Accumulate Pareto log losses at the shared thresholds across chunks."""
     for k, t in os_["t"].items():
         above = y > t
         if above.any():
             e = edges[above] if np.ndim(edges) == 2 else edges
-            p, observed = probas[above], y[above]
-            os_["logs"][k] += float(conditional_pareto_logs(e, p, observed, t).sum())
-            os_["crps"][k] += float(excess_crps(e, p, observed, t).sum())
-        os_["brier"][k] += float(exceedance_brier(edges, probas, y, t).sum())
+            os_["logs"][k] += float(conditional_pareto_logs(e, probas[above], y[above], t).sum())
 
 
 def order_statistic_columns(os_: dict | None) -> dict[str, float]:
-    """pareto_logs_right and owcrps_brier_right, each the mean over the k of BO_K_FRACTIONS.
-
-    The Pareto, CRPS and Brier sums are divided by the number of exceedances, a constant shared by all models, so that
-    every k weighs alike.
-    """
+    """Average Pareto log loss over valid ranks."""
     if os_ is None:
-        return {"pareto_logs_right": float("nan"), "owcrps_brier_right": float("nan")}
+        return {"pareto_logs_right": float("nan")}
     logs = [os_["logs"][k] / os_["n_above"][k] for k in os_["t"]]
-    both = [(os_["crps"][k] + os_["brier"][k]) / os_["n_above"][k] for k in os_["t"]]
-    return {"pareto_logs_right": float(np.mean(logs)), "owcrps_brier_right": float(np.mean(both))}
+    return {"pareto_logs_right": float(np.mean(logs))}
 
 
 def murphy_grid(y: np.ndarray) -> np.ndarray:
@@ -159,6 +150,8 @@ def _done_resamples(output_dir: Path, model: str, ds_name: str, split_id: str) -
         raise ValueError(f"{f} predates quantile scoring. Choose a fresh --output_dir.")
     if not df.empty and ("split_id" not in df or not df["split_id"].eq(split_id).all()):
         raise ValueError(f"{f} uses a different split protocol. Choose a fresh --output_dir.")
+    if not df.empty and "wscrps_right_q99" not in df:
+        raise ValueError(f"{f} predates wsCRPS. Choose a fresh --output_dir.")
     return set(df["fold"].astype(int))
 
 

@@ -109,7 +109,7 @@ def test_order_statistic_scores_prefer_the_truth(case):
             accumulate_order_statistics(os_, e, nat.probas[rows], y[rows])
         return order_statistic_columns(os_)
     truth, light = scores(case["truth"]), scores(case["wrong"]["too light"])
-    assert set(truth) == {"pareto_logs_right", "owcrps_brier_right"}
+    assert set(truth) == {"pareto_logs_right"}
     for col in truth:
         assert np.isfinite(truth[col]) and truth[col] < light[col], (col, truth[col], light[col])
 
@@ -194,7 +194,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
                 + [("fz0", "")]}
         cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity") for t in ("right_q99", "left_q01")}
         assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
-                             "pareto_logs_right", "owcrps_brier_right",
+                             "pareto_logs_right", "wscrps_right_q99", "zero_tail_mass_right_q99",
                              "conditional_xi_right", "one_minus_cpa"} <= set(d.columns), m
         assert {c for c in d.columns if c.startswith(("twcrps", "twcrts", "fz0", "tailcal"))} == tail | cal, m
         v = d[sorted(cal)].to_numpy()
@@ -204,6 +204,9 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     run()                                                       # resume: nothing is scored again
     path = tmp_path / "raw" / "truth" / "syn.parquet"
     assert len(pd.read_parquet(path)) == 2
+    df["truth"].drop(columns="wscrps_right_q99").to_parquet(path)
+    with pytest.raises(ValueError, match="predates wsCRPS"):
+        run()
     df["truth"].drop(columns="split_id").to_parquet(path)
     with pytest.raises(ValueError, match="different split protocol"):
         run()

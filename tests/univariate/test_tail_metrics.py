@@ -5,7 +5,7 @@ import pytest
 from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
-from scoringbench.univariate.tail.metrics import (atom_scores, brier_curve, calibration_errors, elementary_quantile_scores, cpa, exceedance_brier, excess_crps, gini,
+from scoringbench.univariate.tail.metrics import (atom_scores, brier_curve, calibration_errors, elementary_quantile_scores, cpa, gini,
                                                   mean_scores, mixture_hill, orient, main_track_crts, pareto_log_loss,
                                                   survival_log_integral, tail_calibration, tail_scores,
                                                   tweedie_deviance, twcrps, twcrps_smooth, twcrts, var_es)
@@ -406,38 +406,34 @@ def test_survival_log_integral_matches_quadrature():
             assert I[i, j] == pytest.approx(want, abs=1e-8)
 
 
-def test_excess_crps_matches_quadrature():
-    rng = np.random.default_rng(12)
-    edges, probas = _hist(rng)
-    edges = edges + 6.0
-    for t in (2.0, 6.0, edges.max() + 1.0):  # the last threshold lies above every forecast's support
-        y = t + rng.exponential(3.0, size=len(edges))
-        got = excess_crps(edges, probas, y, t)
-        for i in range(len(edges)):
-            Sf = _pareto_sf_fn(edges[i], probas[i])
-            St = Sf(t)
-            if St <= 0:
-                assert got[i] == pytest.approx((y[i] - t) / t)
-                continue
-            G = lambda z: 1 - Sf(z) / St
-            hi = max(edges[i, -1], y[i]) + 1.0
-            pts = sorted({y[i], *edges[i][edges[i] > t]})
-            want = integrate.quad(lambda z: (G(z) - (y[i] <= z)) ** 2, t, hi, points=pts, limit=500)[0] / t
-            assert got[i] == pytest.approx(want, abs=1e-8)
+def test_wscrps_matches_conditional_cdf_integral():
+    from scoringbench.univariate.tail.metrics import wscrps
+
+    edges, mass = _hist(np.random.default_rng(12))
+    y = np.array([-1., 0., 1., 3., 6., 10.])
+    r = np.full(len(y), .75)
+    got, _ = wscrps(edges, mass, y, r)
+    for i, t in enumerate(r):
+        F = _cdf_fn(edges[i], mass[i])
+        expected = (float(y[i] > t) - (1 - F(t)))**2
+        if y[i] > t:
+            def integrand(z):
+                return ((F(z) - F(t)) / (1 - F(t)) - float(y[i] <= z))**2
+
+            expected += integrate.quad(integrand, t, max(y[i], edges[i, -1]),
+                                       points=[y[i], *edges[i]])[0]
+        assert got[i] == pytest.approx(expected)
 
 
-def test_only_the_brier_term_sees_the_exceedance_probability():
-    """Holzmann & Klar (2017): the outcome-weighted CRPS ignores P(Y > t); the Brier term of their eq. (12) does not."""
-    edges = np.broadcast_to(np.array([0.5, 1.0, 2.0, 4.0, 8.0, 16.0]), (2, 6))
-    p = np.array([0.5, 0.3, 0.1, 0.07, 0.03])
-    heavier = np.r_[p[:2] * 0.8, p[2:] * (1 + 0.8 * p[:2].sum() * 0.25 / p[2:].sum())]   # same shape above t = 2
-    probas = np.stack([p, heavier / heavier.sum()])
-    y, t = np.array([3.0, 3.0]), 2.0
-    crps = excess_crps(edges, probas, y, t)
-    assert crps[0] == pytest.approx(crps[1], rel=1e-12)
-    brier = exceedance_brier(edges, probas, np.array([3.0, 3.0]), t)
-    assert brier == pytest.approx((1 - probas[:, 2:].sum(axis=1)) ** 2)
-    assert brier[0] != pytest.approx(brier[1])
+def test_wscrps_strict_threshold_and_missing_tail():
+    from scoringbench.univariate.tail.metrics import wscrps
+
+    edges = np.array([0., 2., 2., 6.])
+    mass = np.array([[.2, .5, .3], [.2, .5, .3], [.5, .5, 0.], [.5, .5, 0.]])
+    # The atom at 2 is excluded. The conditional Uniform(2, 6) has CRPS 4/12 at its midpoint.
+    scores, empty = wscrps(edges, mass, np.array([2., 4., 1., 4.]), np.full(4, 2.))
+    np.testing.assert_array_equal(empty, [False, False, True, True])
+    np.testing.assert_allclose(scores, [.3**2, .7**2 + 4/12, 0., np.nan])
 
 
 def test_pareto_log_loss_is_minimised_at_the_hill_estimate():
