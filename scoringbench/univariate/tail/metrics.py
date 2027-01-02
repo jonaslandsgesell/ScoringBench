@@ -18,13 +18,6 @@ Y -> -Y (:func:`orient`); its column name says ``left``.
   elsewhere", where the intervals lie around the point masses of the training targets. Proper for the vector of
   probabilities the forecast puts on the intervals.
 
-On the normalized upper order statistics of the test set (Bladt & Øhlenschlæger 2026), right tail only, at
-k = floor(N · BO_K_FRACTIONS):
-
-* ``pareto_logs_right``: score each strict exceedance y/t using the forecast's mean log excess
-  conditional on that row's covariates and Y > t. The shared threshold is the (k+1)-th largest outcome and must be positive.
-  Pareto log uses Pareto interpolation between positive tail edges.
-
 * wscrps_right_q99 combines the original-scale conditional CRPS with the Brier score at
   the training 99th percentile (Holzmann & Klar 2017, Example 5).
 """
@@ -294,90 +287,6 @@ def fz0(y: np.ndarray, var: np.ndarray, es: np.ndarray, tau: float, c: float) ->
 def fz0_shift(y_train: np.ndarray) -> float:
     """Shift c for FZ0 from the training targets only."""
     return max(0.0, -float(np.min(y_train))) + 0.1 * float(np.std(y_train))
-
-
-def _tail_integrals(edges, probas, z: np.ndarray, m: int, j: int) -> tuple[np.ndarray, np.ndarray]:
-    """Per-row S(z) and ∫_z^∞ S(x)^m x^(-j) dx, (m, j) in {(1, 1), (1, 0), (2, 0)}; z of shape (K,) or (n, K).
-
-    Between two positive edges with positive survival at both, S is a Pareto piece, S ∝ x^(-g). The histogram's
-    uniform density there adds tail weight that the quantiles do not hold: on a GPD(0.5) the true law's Hill
-    functional rises from 0.51 to 0.58. Other pieces keep the linear S of the histogram.
-    """
-    if (m, j) not in ((1, 1), (1, 0), (2, 0)):
-        raise ValueError(f"unsupported (m, j) = {(m, j)}")
-    e, c = _grid(edges, probas)
-    n, rows = len(e), np.arange(len(e))[:, None]
-    z = np.broadcast_to(np.asarray(z, dtype=np.float64), (n, np.shape(z)[-1]))
-    d = 1.0 - c
-    a, b, da, db = e[:, :-1], e[:, 1:], d[:, :-1], d[:, 1:]
-    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
-        par = (a > 0) & (b > a) & (db > 0) & (da > db)
-        g = np.where(par, np.log(da / db) / np.log(b / a), 1.0)
-        beta = np.where(b > a, (db - da) / (b - a), 0.0)
-
-        def piece(r, lo, hi, s_lo, s_hi):
-            """∫_lo^hi S^m x^-j on pieces r (lo, hi inside the piece), given S at lo and hi."""
-            if (m, j) == (1, 1):
-                lin = (da[r] - beta[r] * a[r]) * np.log(hi / lo) + beta[r] * (hi - lo)
-            elif m == 1:
-                lin = (hi - lo) * (s_lo + s_hi) / 2
-            else:
-                lin = (hi - lo) * (s_lo ** 2 + s_lo * s_hi + s_hi ** 2) / 3
-            h = m * g[r] + j                                       # ∫ (x/a)^(-h) dx / a = ∫ u^-h du
-            u0, u1 = lo / a[r], hi / a[r]
-            pw = np.where(np.abs(h - 1) < 1e-9, np.log(u1 / u0), (u1 ** (1 - h) - u0 ** (1 - h)) / (1 - h))
-            pareto = da[r] ** m * a[r] ** (1 - j) * pw
-            return np.where(hi > lo, np.where(par[r], pareto, lin), 0.0)
-
-        full = piece((slice(None),), a, b, da, db)
-    above = np.concatenate([np.cumsum(full[:, ::-1], axis=1)[:, ::-1], np.zeros((n, 1))], axis=1)
-    k = np.stack([np.searchsorted(e[i], z[i], side="right") for i in range(n)])   # edges <= z
-    p_ = np.clip(k - 1, 0, a.shape[1] - 1)                                      # piece holding z
-    r = (rows, p_)
-    inside = (k >= 1) & (k <= a.shape[1])
-    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
-        Sz = np.where(par[r], da[r] * (z / a[r]) ** -g[r], da[r] + beta[r] * (z - a[r]))
-        part = np.where(inside & (b[r] > z), piece(r, z, b[r], Sz, db[r]), 0.0)
-        e0 = e[:, :1]
-        before = np.where(k == 0, np.log(e0 / z) if j == 1 else e0 - z, 0.0)   # S = 1 below the first edge
-    I = np.where(k > a.shape[1], 0.0, before + part + above[rows, np.clip(k, 0, a.shape[1])])
-    S = np.where(k == 0, 1.0, np.where(k > a.shape[1], 0.0, Sz))
-    return np.clip(S, 0.0, 1.0), I
-
-
-def survival_log_integral(edges, probas, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Per-row S(z) = 1 - F(z) and ∫_z^∞ S(x)/x dx on the positive grid z, shapes (n, len(z)); see _tail_integrals."""
-    if np.any(np.asarray(z) <= 0):
-        raise ValueError("z must be positive")
-    return _tail_integrals(edges, probas, z, 1, 1)
-
-
-def mixture_hill(z: np.ndarray, S_mean: np.ndarray, I_mean: np.ndarray, p: float) -> float:
-    """Hill functional E[log(Y/q) | Y > q] of a mixture at its (1 - p)-quantile q, from S and ∫ S/x on the grid z.
-
-    q is interpolated on the grid (log z linear in log S); a quantile outside the grid is clamped to its end.
-    """
-    pos = S_mean > 0
-    if not pos.any():
-        return 0.0
-    ls, lz = np.log(S_mean[pos])[::-1], np.log(z[pos])[::-1]            # S decreases in z: reverse to increase
-    lq = float(np.interp(np.log(p), ls, lz))
-    return float(np.interp(lq, np.log(z), I_mean)) / p
-
-
-def pareto_log_loss(gamma, log_ratio):
-    """Negative Pareto log density of y/t, with log_ratio = log(y/t)."""
-    gamma = np.maximum(gamma, 1e-3)
-    return np.log(gamma) + (1.0 / gamma + 1.0) * log_ratio
-
-
-def conditional_pareto_logs(edges, probas, y, t):
-    """Score strict exceedances using each row's E[log(Y/t) | X, Y > t]."""
-    survival, integral = survival_log_integral(edges, probas, np.array([t]))
-    # A zero atom scales numerator and denominator equally at positive t.
-    # With no support above t, use the lower boundary of the Pareto family.
-    gamma = np.divide(integral, survival, out=np.zeros_like(integral), where=survival > 0)
-    return pareto_log_loss(gamma[:, 0], np.log(y / t))
 
 
 def wscrps(edges, probas, y: np.ndarray, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

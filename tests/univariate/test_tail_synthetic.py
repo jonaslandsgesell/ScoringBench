@@ -14,8 +14,7 @@ import pytest
 from scipy import stats
 
 from scoringbench.univariate.tail.metrics import fz0_shift, tail_calibration, tail_scores
-from scoringbench.univariate.tail.runner import (accumulate_order_statistics, order_statistic_columns,
-                                                 order_statistics, reference_u, smooth_sigmas)
+from scoringbench.univariate.tail.runner import reference_u, smooth_sigmas
 from scoringbench.univariate.wrappers import DistributionPrediction
 
 FAMILIES = {"lognormal": stats.lognorm(s=1.0), "gpd_0.5": stats.genpareto(c=0.5)}
@@ -94,24 +93,6 @@ def test_tail_calibration_separates_the_forecasts(case):
         assert stats.kstest(pit, "uniform").pvalue > 1e-3, name
         assert ratio(case["wrong"]["too light"], u)[0] > 1.15, name
         assert ratio(case["wrong"][f"cry wolf {name}"], u)[0] < 0.5, name
-
-
-def test_order_statistic_scores_prefer_the_truth(case):
-    """Bladt & Øhlenschlæger scores on the normalized upper order statistics: the true law beats the too-light tail."""
-    y = case["y"]
-
-    def scores(d):
-        os_ = order_statistics(y)
-        for s in range(0, len(y), 2000):
-            nat = d.native
-            rows = slice(s, s + 2000)
-            e = nat.bin_edges[rows] if np.ndim(nat.bin_edges) == 2 else nat.bin_edges
-            accumulate_order_statistics(os_, e, nat.probas[rows], y[rows])
-        return order_statistic_columns(os_)
-    truth, light = scores(case["truth"]), scores(case["wrong"]["too light"])
-    assert set(truth) == {"pareto_logs_right"}
-    for col in truth:
-        assert np.isfinite(truth[col]) and truth[col] < light[col], (col, truth[col], light[col])
 
 
 def test_cond_threshold_is_calibrated(case):
@@ -194,7 +175,7 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
                 + [("fz0", "")]}
         cal = {f"tailcal_{k}_{t}" for k in ("occurrence", "severity") for t in ("right_q99", "left_q01")}
         assert tail | cal | {"crps", "brier_atom", "log_atom", "tweedie_p0", "tweedie_p1.5", "one_minus_gini",
-                             "pareto_logs_right", "wscrps_right_q99", "zero_tail_mass_right_q99",
+                             "wscrps_right_q99", "zero_tail_mass_right_q99",
                              "conditional_xi_right", "one_minus_cpa"} <= set(d.columns), m
         assert {c for c in d.columns if c.startswith(("twcrps", "twcrts", "fz0", "tailcal"))} == tail | cal, m
         v = d[sorted(cal)].to_numpy()
@@ -210,34 +191,3 @@ def test_pipeline_end_to_end(tmp_path, monkeypatch):
     df["truth"].drop(columns="split_id").to_parquet(path)
     with pytest.raises(ValueError, match="different split protocol"):
         run()
-
-def test_conditional_pareto_logs_tracks_covariates_and_cancels_zero_mass():
-    from scoringbench.univariate.tail.metrics import conditional_pareto_logs
-
-    levels = np.geomspace(1., 1e-9, 60)
-    shape = np.array([.3, .8])
-    edges = np.column_stack((np.zeros((2, 2)), levels ** -shape[:, None]))
-    y = np.exp(shape)
-    for p in (np.ones(2), np.array([.05, .32])):
-        mass = np.column_stack((1 - p, np.zeros(2), -np.diff(levels) * p[:, None]))
-        score = conditional_pareto_logs(edges, mass, y, 1.)
-        np.testing.assert_allclose(score, np.log(shape) + 1 + shape, atol=1e-5)
-        assert conditional_pareto_logs(edges[::-1], mass[::-1], y, 1.).mean() > score.mean()
-
-
-def test_pareto_logs_respects_ties_and_row_assignment(monkeypatch):
-    from scoringbench.univariate.tail import config
-
-    monkeypatch.setattr(config, "BO_K_FRACTIONS", (.5,))
-    y = np.array([1., 1., 1., 1., 1.1, 3.])
-    edges = np.column_stack((np.ones(6), [2., 2., 2., 2., 1.2, 7.]))
-    mass = np.ones((6, 1))
-
-    def score(e):
-        state = order_statistics(y)
-        for rows in (slice(0, 5), slice(5, 6)):
-            accumulate_order_statistics(state, e[rows], mass[rows], y[rows])
-        return order_statistic_columns(state)["pareto_logs_right"]
-
-    assert score(edges) < score(edges[[0, 1, 2, 3, 5, 4]])
-    assert order_statistics(np.ones(6)) is None

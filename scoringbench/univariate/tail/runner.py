@@ -16,7 +16,7 @@ from . import config as tcfg
 from .quantiles import ANCHORS, TARGETS, compare_quantiles
 from .spacings import LEVELS, mean_index
 from .metrics import (brier_curve, calibration_errors, elementary_quantile_scores, fz0_shift,
-                      conditional_pareto_logs, mean_scores, orient, tail_calibration,
+                      mean_scores, orient, tail_calibration,
                       tail_scores, var_es)
 from ..cv import run_fold
 from .data import load_tail_dataset
@@ -57,34 +57,6 @@ def tail_calibration_columns(cal: dict) -> dict[str, float]:
         out[f"tailcal_occurrence_{name}"] = float("nan") if few else occ
         out[f"tailcal_severity_{name}"] = float("nan") if few else ks
     return out
-
-
-def order_statistics(y: np.ndarray) -> dict | None:
-    """Keep positive order thresholds with at least one strict exceedance."""
-    ys = np.sort(y)[::-1]
-    ks = (int(f * len(y)) for f in tcfg.BO_K_FRACTIONS)
-    t = {k: ys[k] for k in ks if 0 < k < len(ys) and 0 < ys[k] < ys[0]}
-    if not t:
-        return None
-    return {"t": t, "n_above": {k: int((y > u).sum()) for k, u in t.items()},
-            "logs": dict.fromkeys(t, 0.0)}
-
-
-def accumulate_order_statistics(os_: dict, edges, probas, y: np.ndarray) -> None:
-    """Accumulate Pareto log losses at the shared thresholds across chunks."""
-    for k, t in os_["t"].items():
-        above = y > t
-        if above.any():
-            e = edges[above] if np.ndim(edges) == 2 else edges
-            os_["logs"][k] += float(conditional_pareto_logs(e, probas[above], y[above], t).sum())
-
-
-def order_statistic_columns(os_: dict | None) -> dict[str, float]:
-    """Average Pareto log loss over valid ranks."""
-    if os_ is None:
-        return {"pareto_logs_right": float("nan")}
-    logs = [os_["logs"][k] / os_["n_above"][k] for k in os_["t"]]
-    return {"pareto_logs_right": float(np.mean(logs))}
 
 
 def murphy_grid(y: np.ndarray) -> np.ndarray:
@@ -177,7 +149,6 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
         parts = []
         cal = {k: {"n_exc": n_exc[k], "expected": 0.0, "pit": []}
                for k in tcfg.CALIBRATION_THRESHOLDS}
-        os_ = order_statistics(np.asarray(y_test, dtype=float))
         levels = sorted(set(ANCHORS + TARGETS + LEVELS + tcfg.MURPHY_LEVELS))
         quantiles = {tau: np.empty(len(y_test)) for tau in levels}
         theta = murphy_grid(np.asarray(y_test, dtype=float))
@@ -197,8 +168,6 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
                 cal[k]["pit"] += pit[~np.isnan(pit)].tolist()
             accumulate_murphy(mur, nat.bin_edges, nat.probas, np.asarray(y_test[rows], dtype=float),
                               {tau: quantiles[tau][rows] for tau in tcfg.MURPHY_LEVELS})
-            if os_ is not None:
-                accumulate_order_statistics(os_, nat.bin_edges, nat.probas, np.asarray(y_test[rows], dtype=float))
         metrics = {k: float(np.mean(np.concatenate([p[k] for p in parts]))) for k in parts[0]}
         for name in tcfg.SCORED_THRESHOLDS:
             if n_exc[name] < tcfg.MIN_EXCEEDANCES:   # too few test rows beyond u to tell models apart
@@ -210,7 +179,6 @@ def _evaluator(thresholds: dict[str, np.ndarray], shifts: dict[str, float], sigm
                 metrics[f"fz0_{side}"] = float("nan")
         metrics.update(mean_scores(y_test, np.asarray(dist.mean, dtype=float), mu_floor))
         metrics.update(tail_calibration_columns(cal))
-        metrics.update(order_statistic_columns(os_))
         metrics.update(compare_quantiles(y_test, quantiles))
         try:
             metrics["conditional_xi_right"] = mean_index(np.stack([quantiles[tau] for tau in LEVELS]))

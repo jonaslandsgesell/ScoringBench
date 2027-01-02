@@ -6,8 +6,8 @@ from scipy import integrate, stats
 
 from scoringbench.univariate.metrics import compute_scoring_rules
 from scoringbench.univariate.tail.metrics import (atom_scores, brier_curve, calibration_errors, elementary_quantile_scores, cpa, gini,
-                                                  mean_scores, mixture_hill, orient, main_track_crts, pareto_log_loss,
-                                                  survival_log_integral, tail_calibration, tail_scores,
+                                                  mean_scores, orient, main_track_crts,
+                                                  tail_calibration, tail_scores,
                                                   tweedie_deviance, twcrps, twcrps_smooth, twcrts, var_es)
 from scoringbench.univariate.tail.runner import atom_intervals, smooth_sigmas
 from scoringbench.univariate.wrappers import DistributionPrediction
@@ -372,40 +372,6 @@ def test_mean_scores_negative_targets():
     assert np.isfinite(out["tweedie_p0"]) and np.isfinite(out["one_minus_cpa"])
 
 
-def _pareto_sf_fn(edges_row, probas_row):
-    """S of the histogram with Pareto pieces between positive edges where S > 0 at both ends, linear elsewhere."""
-    d = 1 - np.concatenate([[0.0], np.cumsum(probas_row / probas_row.sum())])
-    d[-1] = 0.0
-
-    def S(z):
-        k = np.searchsorted(edges_row, z, side="right")
-        if k == 0:
-            return 1.0
-        if k >= len(edges_row):
-            return 0.0
-        a, b, sa, sb = edges_row[k - 1], edges_row[k], d[k - 1], d[k]
-        if a > 0 and b > a and sa > sb > 0:
-            return sa * (z / a) ** (-np.log(sa / sb) / np.log(b / a))
-        return sa + (sb - sa) * (z - a) / (b - a)
-    return S
-
-
-def test_survival_log_integral_matches_quadrature():
-    rng = np.random.default_rng(11)
-    edges, probas = _hist(rng)
-    edges = edges + 6.0                      # most of the mass above 0, some edges below
-    z = np.array([0.05, 1.0, 3.0, 6.0, 9.0, 40.0])
-    S, I = survival_log_integral(edges, probas, z)
-    for i in range(len(edges)):
-        Sf = _pareto_sf_fn(edges[i], probas[i])
-        for j, zz in enumerate(z):
-            assert S[i, j] == pytest.approx(Sf(zz), abs=1e-12)
-            hi = max(edges[i, -1], zz) + 1.0
-            pts = sorted({zz, *edges[i][edges[i] > zz]})
-            want = integrate.quad(lambda x: Sf(x) / x, zz, hi, points=pts, limit=500)[0]
-            assert I[i, j] == pytest.approx(want, abs=1e-8)
-
-
 def test_wscrps_matches_conditional_cdf_integral():
     from scoringbench.univariate.tail.metrics import wscrps
 
@@ -434,24 +400,6 @@ def test_wscrps_strict_threshold_and_missing_tail():
     scores, empty = wscrps(edges, mass, np.array([2., 4., 1., 4.]), np.full(4, 2.))
     np.testing.assert_array_equal(empty, [False, False, True, True])
     np.testing.assert_allclose(scores, [.3**2, .7**2 + 4/12, 0., np.nan])
-
-
-def test_pareto_log_loss_is_minimised_at_the_hill_estimate():
-    gammas = np.linspace(0.1, 2.0, 400)
-    losses = [pareto_log_loss(g, 0.6) for g in gammas]
-    assert gammas[int(np.argmin(losses))] == pytest.approx(0.6, abs=0.01)
-
-
-@pytest.mark.parametrize("gamma", [0.3, 0.7, 1.2])
-def test_mixture_hill_of_a_pareto_forecast_is_its_index(gamma):
-    """For a Pareto(γ) forecast the Hill functional is γ at every level; here on a fine piecewise-linear grid."""
-    levels = np.r_[0.0, 1 - np.geomspace(1.0, 1e-7, 3000)[1:]]
-    q = stats.genpareto(c=gamma, scale=gamma).ppf(levels) + 1.0      # Pareto(γ) on [1, ∞)
-    edges, probas = q[None, :], np.diff(levels)[None, :]
-    z = np.geomspace(1.0, 1e6, 2000)
-    S, I = survival_log_integral(edges, probas, z)
-    for p in (1e-2, 1e-3):
-        assert mixture_hill(z, S[0], I[0], p) == pytest.approx(gamma, rel=0.02)
 
 
 def test_elementary_quantile_scores_integrate_to_the_pinball_loss():
